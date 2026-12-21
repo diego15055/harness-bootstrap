@@ -240,6 +240,14 @@ const CASES = {
     ["deny", "node -e \"console.log(require('fs').readFileSync(process.argv[1], 'utf8'))\" .env"],
     ["deny", "python3 -c 'import sys; print(open(sys.argv[1].split(\"=\")[1]).read())' --file=.env"],
     ["deny", "node -e 'console.log(1)' -- .env"],
+    ["deny", "xargs -a.env echo"],
+    ["deny", "dotenv -e.env -- npm test"],
+    ["deny", "env -Charness rm policy/paths.json"],
+    ["deny", "sh -c 'shift 2; cat \"$1\"' _ x y .env"],
+    ["deny", "sh -c 'set -- .env a b c d e f g h; cat \"$@\"'"],
+    ["deny", "X=.env; false && X=a; false && X=b; false && X=c; false && X=d; false && X=e; false && X=f; false && X=g; false && X=h; cat $X"],
+    ["ask", "X=1; X=2; cat {a,b,c,d,e,f,g,h,i}$X"],
+    ["allow", "xargs -n1 echo < src/a.ts"],
     ["ask", "date -f .env"],
     ["ask", "man ./.env"],
     ["ask", "pgrep -F .env"],
@@ -310,6 +318,17 @@ test("dependency and build directories are checked too", () => {
   assert.equal(decide("rm -rf node_modules", p).decision, "allow");
   assert.equal(decide("cat $(cat list.txt)", p).decision, "ask");
   assert.equal(decide("rg KEY", p).decision, "allow"); // git-ignored: ripgrep does not read them
+});
+
+test("a glob with more matches than are listed is not treated as complete", () => {
+  const root = tmpDir("hb-pol-many-");
+  gitInit(root);
+  const files = { "many/secret.pem": "k\n" };
+  for (let i = 0; i < 2100; i++) files[`many/f${i}.txt`] = "";
+  write(root, files);
+  const p = { root, ctx: memCtx({}, root) };
+  p.pol = loadPolicy(p.ctx);
+  assert.notEqual(decide("cat many/*", p).decision, "allow");
 });
 
 test("read globs outside the project are walked from their own directory", () => {

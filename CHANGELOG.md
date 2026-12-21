@@ -43,6 +43,14 @@ projects is `engine/VERSION`; `scaffold --upgrade` reads this file to tell users
   - recursive operations skipped dependency and build directories and stopped silently at 20,000
     entries; they now walk everything but `.git` (checked by name) and ask above 200,000 entries;
   - read globs outside the working directory (`~/.ssh/id*`) were matched against the project only.
+- Third review, fixed:
+  - values attached to a wrapper's short option (`xargs -a.env`, `dotenv -e.env`, `env -Cdir`)
+    and flag clusters (`sudo -iu root`) were not seen;
+  - `shift N` moved positional parameters by one; any later argument may now fill any slot;
+  - possible values of a variable were capped at eight, dropping the oldest; past sixteen the
+    value is unknown (asked) instead;
+  - globs, brace products and alternatives beyond their limits were cut silently; they are now
+    judged as paths known only at run time, or asked.
 - Programs the policy does not model are asked when given a read- or write-denied file
   (`mytool .env`, `node x.js .env`, `docker run --env-file .env`).
 - `git diff`, `log`, `blame`, `grep`, `add`, `stash` and `hash-object` read the paths they are given

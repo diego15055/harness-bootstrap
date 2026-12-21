@@ -454,13 +454,24 @@ export function analyze(seg) {
         if (runner.subsub?.[sub]?.includes(w[0]?.v)) w.shift();
       }
       while (w.length && w[0].v.startsWith("-") && w[0].v !== "-" && w[0].v !== "--") {
-        const o = w.shift().v;
+        const t = w.shift();
+        const o = t.v;
         const eq = o.indexOf("=");
-        const name = eq > 0 && o.startsWith("--") ? o.slice(0, eq) : o;
+        let name = eq > 0 && o.startsWith("--") ? o.slice(0, eq) : o;
         let val = null;
         if (eq > 0 && o.startsWith("--")) val = { v: o.slice(eq + 1), pat: o.slice(eq + 1) };
         else if (p.opts?.includes(name)) val = w.shift();
         else if (p.xargs && /^-I./.test(name)) val = { v: name.slice(2), pat: name.slice(2) };
+        else if (!o.startsWith("--")) {
+          // a short cluster: flags, then at most one option whose value is attached or next (-iu root, -a.env)
+          for (let j = 1; j < o.length; j++) {
+            if (!p.opts?.includes("-" + o[j])) continue;
+            name = "-" + o[j];
+            const rest = o.slice(j + 1);
+            val = rest ? { v: rest, pat: t.pat.endsWith(rest) ? t.pat.slice(t.pat.length - rest.length) : rest, dyn: t.dyn } : w.shift() ?? null;
+            break;
+          }
+        }
         if (val && p.chdir?.includes(name)) out.chdir.push(val);
         if (val && p.reads?.includes(name)) out.reads.push(val);
         if (val && p.split?.includes(name)) out.split.push(val.v);
@@ -720,6 +731,7 @@ function patternRegex(p) {
  */
 export function shellGlob(abs, { dot = false, limit = 2000 } = {}) {
   let dirs = ["/"];
+  let truncated = false;
   for (const comp of abs.split("/").filter(Boolean)) {
     if (!GLOB_MARK.test(comp)) {
       dirs = dirs.map((d) => path.join(d, comp));
@@ -729,7 +741,9 @@ export function shellGlob(abs, { dot = false, limit = 2000 } = {}) {
     if (comp === STAR + STAR) {
       for (const d of dirs) {
         next.push(d);
-        for (const e of walkTree(d, { limit })) if (isDirectory(e) && (dot || !/\/\./.test(e.slice(d.length)))) next.push(e);
+        const tree = walkTree(d, { limit, all: true });
+        if (tree.truncated) truncated = true;
+        for (const e of tree) if (isDirectory(e) && (dot || !/\/\./.test(e.slice(d.length)))) next.push(e);
       }
     } else {
       const re = new RegExp(`^${patternRegex(comp)}$`);
@@ -743,14 +757,20 @@ export function shellGlob(abs, { dot = false, limit = 2000 } = {}) {
         for (const n of names) {
           if (n.startsWith(".") && !comp.startsWith(".") && !dot) continue;
           if (re.test(n)) next.push(path.join(d, n));
-          if (next.length >= limit) break;
+          if (next.length >= limit) {
+            truncated = true;
+            break;
+          }
         }
       }
     }
     dirs = next;
     if (!dirs.length) break;
   }
-  return dirs.filter(existsLink);
+  const out = dirs.filter(existsLink);
+  // more matches than the limit: callers must not treat the list as complete
+  out.truncated = truncated;
+  return out;
 }
 
 function existsLink(p) {

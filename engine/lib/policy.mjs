@@ -409,7 +409,9 @@ function ruleHit(st, rule) {
 function setVar(st, name, pats) {
   const cur = st.env.get(name) || [];
   // union: an earlier value may still be the live one (if/else, subshells), so keep both
-  st.env.set(name, [...new Set([...cur, ...pats])].slice(-8));
+  const all = [...new Set([...cur, ...pats])];
+  // too many possible values to follow: the value is unknown (never drop one silently)
+  st.env.set(name, all.length > 16 ? [UNKNOWN] : all);
   if (name === "IFS") for (const p of pats) st.ifs += p.replace(/[\uE000-\uF8FF]/g, "");
 }
 
@@ -469,9 +471,12 @@ function judgeSegment(st, seg, depth, piped = null) {
       if (k !== -1) bindPositional(st, a.args.slice(a.args[k].v === "--" ? k + 1 : k), setVar);
       return;
     }
-    case "shift":
-      for (let i = 1; i < 9; i++) setVar(st, String(i), st.env.get(String(i + 1)) || [UNKNOWN]);
+    case "shift": {
+      // shift [N]: every slot may now hold any later argument (N is not tracked)
+      const later = st.env.get("@") || [UNKNOWN];
+      for (let i = 1; i <= 9; i++) setVar(st, String(i), later);
       return;
+    }
     case "alias":
       for (const t of a.args) {
         const m = /^([^=\s]+)=(.*)$/s.exec(t.v);
@@ -590,7 +595,9 @@ function expandArgv(st, words) {
     const alts = new Map();
     for (const base of st.bases) {
       if (base === UNKNOWN) continue;
-      for (const fields of wordFields(st, tok, base)) alts.set(fields.map((f) => f.pat).join("\0"), fields);
+      const fields = wordFields(st, tok, base);
+      if (!fields) return "many";
+      for (const f of fields) alts.set(f.map((x) => x.pat).join("\0"), f);
     }
     const list = [...alts.values()];
     const moves = list.some((f) => f.length !== 1);
@@ -618,18 +625,22 @@ function wordFields(st, tok, base) {
   for (const b of braceExpand(tok.pat)) {
     const options = substitute(b, st.env, { cwd: base, root: st.ctx.root }).map((v) => {
       const parts = tok.dyn && !tok.quoted ? v.split(ifs).filter(Boolean) : [v];
-      return parts.flatMap((p) => globFields(st, p, base));
+      const fields = parts.map((p) => globFields(st, p, base));
+      return fields.some((f) => f === null) ? null : fields.flat();
     });
+    if (options.some((f) => f === null)) return null;
     const next = [];
     for (const c of combos) for (const f of options) next.push([...c, ...f]);
-    combos = next.slice(0, 16);
+    if (next.length > 16) return null;
+    combos = next;
   }
   return combos.map((fields) => fields.map((p) => ({ v: literal(p), pat: p, quoted: true, dyn: hasUnknown(p) })));
 }
 
 function globFields(st, p, base) {
   if (!hasGlob(p) || hasUnknown(p)) return [p];
-  const matches = shellGlob(toAbs(p, base), { dot: st.dotglob, limit: 512 });
+  const matches = shellGlob(toAbs(p, base), { dot: st.dotglob, limit: 20000 });
+  if (matches.truncated) return null;
   if (!matches.length) return [p];
   return p.startsWith("/") ? matches : matches.map((m) => normalizePath(path.relative(base, m)) || ".");
 }
@@ -653,7 +664,9 @@ function judgeOperands(st, fx, a) {
       for (const alt of expandWord(st, tok, base)) {
         if (hasUnknown(alt)) continue;
         const abs = toAbs(alt, base);
-        for (const p of hasGlob(abs) ? shellGlob(abs, { dot: st.dotglob }) : [abs]) {
+        const paths = hasGlob(abs) ? shellGlob(abs, { dot: st.dotglob }) : [abs];
+        if (paths.truncated) st.hits.push({ decision: "ask", id: "path:read", reason: `${program} is given ${tok.v} — the pattern matches too many files to check. Name the files.` });
+        for (const p of paths) {
           if (DEVICES.test(p) || isDirectory(p)) continue;
           const label = `${program} is given ${shown(st, tok, p)}`;
           const r = decidePath(st.ctx, st.policy, p, "read", "/");
@@ -687,7 +700,9 @@ function expandWord(st, tok, base, { split: doSplit = true } = {}) {
       else out.push(s);
     }
   }
-  return [...new Set(out)].slice(0, 64);
+  const alts = [...new Set(out)];
+  // too many forms to judge one by one: judge it as a path known only at run time
+  return alts.length > 64 ? [UNKNOWN] : alts;
 }
 
 /** Absolute directories (or UNKNOWN) a list of directory words may point to. */
@@ -698,8 +713,11 @@ function resolveDirs(st, toks) {
       for (const alt of expandWord(st, tok, base)) {
         const abs = toAbs(alt, base);
         if (hasUnknown(abs)) out.add(UNKNOWN);
-        else if (hasGlob(abs)) for (const m of shellGlob(abs, { dot: st.dotglob })) out.add(m);
-        else out.add(abs);
+        else if (hasGlob(abs)) {
+          const matches = shellGlob(abs, { dot: st.dotglob });
+          for (const m of matches) out.add(m);
+          if (matches.truncated) out.add(UNKNOWN);
+        } else out.add(abs);
       }
     }
   }
@@ -733,7 +751,9 @@ function judgeRef(st, ref, op) {
       const abs = toAbs(alt, base);
       if (hasUnknown(abs) || ref.uncertain) judgeUncertain(st, abs, op, ref, tok);
       else if (hasGlob(abs)) {
-        for (const m of shellGlob(abs, { dot: st.dotglob })) judgeCertain(st, m, op, ref, tok);
+        const matches = shellGlob(abs, { dot: st.dotglob });
+        for (const m of matches) judgeCertain(st, m, op, ref, tok);
+        if (matches.truncated) judgeUncertain(st, abs, op, ref, tok);
         judgeCertain(st, literal(abs), op, ref, tok);
       } else judgeCertain(st, abs, op, ref, tok);
     }
@@ -875,7 +895,12 @@ function homeSecretFiles(st) {
   const out = [];
   for (const g of HOME_SECRETS) {
     const base = path.join(home, g.replace(/\/\*\*$/, ""));
-    if (g.endsWith("/**")) out.push(...walkTree(base, { limit: 500 }).filter((f) => !f.endsWith("/")));
+    if (g.endsWith("/**")) {
+      const tree = walkTree(base, { limit: 2000 });
+      out.push(...tree.filter((f) => !tree.dirs.has(f)));
+      // a store too large to list still counts: any path under it is protected
+      if (tree.truncated) out.push(path.join(base, PROBE));
+    }
     else if (fs.existsSync(base)) out.push(base);
   }
   st.misc.set("home", out);
@@ -928,7 +953,11 @@ function judgeInto(st, ref) {
       for (const alt of expandWord(st, s, base)) {
         const abs = toAbs(alt, base);
         if (hasUnknown(abs)) srcs.push({ unknown: true, slash: s.v.endsWith("/") });
-        else if (hasGlob(abs)) for (const m of shellGlob(abs, { dot: st.dotglob })) srcs.push({ abs: m, slash: false });
+        else if (hasGlob(abs)) {
+          const matches = shellGlob(abs, { dot: st.dotglob });
+          for (const m of matches) srcs.push({ abs: m, slash: false });
+          if (matches.truncated) srcs.push({ unknown: true });
+        }
         else srcs.push({ abs, slash: s.v.endsWith("/") });
       }
     }
@@ -1038,6 +1067,7 @@ function judgeMention(st, mention, lang, label = `${lang} code names ${mention}`
     if (base === UNKNOWN) continue;
     const abs = toAbs(asPattern(pat).replace(/[\uE006-\uE008]/g, (c) => ({ "\uE006": "{", "\uE007": ",", "\uE008": "}" })[c]), base);
     const paths = hasGlob(abs) ? shellGlob(abs, { dot: true }) : [abs];
+    if (paths.truncated) st.hits.push({ decision: "ask", id: "path:read", reason: `${label} — the pattern matches too many files to check. Name the files.` });
     for (const p of paths) {
       const r = decidePath(st.ctx, st.policy, p, "read", "/");
       if (r.decision === "deny") {
