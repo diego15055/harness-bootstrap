@@ -5,6 +5,33 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The version of the engine copied into
 projects is `engine/VERSION`; `scaffold --upgrade` reads this file to tell users what changed.
 
+## [Unreleased]
+
+### Security
+
+- **Command policy judges effects, not spelling.** A new shell model (`engine/lib/shell.mjs`) and
+  effect table (`engine/lib/effects.mjs`) replace the tokenizer. Fixes policy bypasses found in
+  review:
+  - relative paths after `cd`/`pushd`/`env -C`/`git -C` were judged from the starting directory;
+  - `>|`, `<>`, `>&file` redirections, globs (`cat .e*`), braces, `$(…)`/backticks and variables
+    were not resolved;
+  - global options hid the subcommand from rules (`git -C . push --force`,
+    `git -C . commit --no-verify`, `kubectl -n x delete`, `terraform -chdir=x destroy`);
+  - inline interpreter code could write protected paths unless it used one of a few API names;
+  - search tools ignored their filter (`Grep` with `glob: ".env*"` read the file).
+  Also covered: computed command names (`cat${IFS}.env`, `$X`), `$'\x63at'`, aliases, `eval`,
+  heredocs fed to shells and interpreters, `find -exec`, `xargs` (scoped by what the pipe feeds
+  it), recursive operations on directories that hold protected files (`rm -rf harness`,
+  `grep -r .`, `tar c .`, `cp -r`), copy/move/link destinations, `curl -F @file`/`-T`, `dd if=`,
+  `git show REV:path`, `git apply` patches, PowerShell cmdlets and `-EncodedCommand`. Paths known
+  only at run time are asked when they may reach a protected file.
+- `git-hooks-path` matches `core.hooksPath` in any letter case and through `GIT_CONFIG_*`;
+  `git-no-verify` matches `--no-verify` on any git subcommand; `git-force-push` covers `-uf`,
+  `--mirror` and `+refspec`; `chmod-world` covers numeric and symbolic world-writable modes.
+  New ask rule `git-alias`.
+- Search tools: the root, the filter and the files the search reaches are judged, in every agent
+  dialect; read tools given globs are judged by every match.
+
 ## [1.0.0] — 2026-12-20
 
 First public release.

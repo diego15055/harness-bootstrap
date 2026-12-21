@@ -231,9 +231,21 @@ to agents (only a human can run it), and CI rejects baseline growth relative to 
 }
 ```
 
-`harness/policy/commands.json`: `{ "deny": [{ "id", "pattern", "reason" }], "ask": [...] }` —
-JavaScript regexes matched against each segment of a compound shell command and against the whole
-command. `allow` lists take precedence over `deny`/`ask` for paths; for commands, `deny` wins.
+`harness/policy/commands.json`: `{ "deny": [{ "id", "pattern", "reason", "command"?, "flags"? }], "ask": [...] }` —
+JavaScript regexes. A rule with `command` (a regex over the command name, e.g. `"git"`) is tested
+against each simple command that runs that tool, after wrappers (`sudo`, `env`, `timeout`, `npx`…)
+are removed, in three spellings: as written, with variables resolved, and with the tool's global
+options removed (`git -C . -c x=y push -f` is also tested as `git push -f`). Words containing spaces
+are also tested as `_`, so a flag quoted inside a commit message never matches. Rules without
+`command` also match the whole line. `allow` lists take precedence over `deny`/`ask` for paths; for
+commands, `deny` wins.
+
+Besides the rules, every path a command reads or writes is judged with `paths.json`: redirections,
+the files each tool touches, the contents of directories handled recursively (`rm -r`, `mv`,
+`cp -r`, `tar c`, `grep -r`), and paths named in inline code. Paths are resolved against each
+directory the command may have moved to (`cd`, `pushd`, `env -C`, `git -C`). A path that is only
+known at run time (`$(…)`, unset variables, `xargs` input) is asked when it may reach a protected
+file. See `references/agent-adapters.md` §4 for the model and its limits.
 
 Agents that cannot ask a human natively receive `ask` as `deny` with the instruction to ask the
 user (fail closed).

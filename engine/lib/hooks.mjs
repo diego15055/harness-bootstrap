@@ -1,14 +1,20 @@
 // Agent hook dispatcher: one neutral core, per-agent input/output dialects (see agents.mjs).
 import path from "node:path";
 import { AGENTS, detectHost } from "./agents.mjs";
-import { loadPolicy, decideCommand, decidePath, decideMcp, unwrapShell, canonical } from "./policy.mjs";
+import { loadPolicy, decideCommand, decidePath, decideMcp, decideSearch, decideReadGlobs, unwrapShell, canonical } from "./policy.mjs";
+import { patchPaths } from "./effects.mjs";
 import { normalizePath } from "./glob.mjs";
 import { renderStatus, sessionState, readLastVerify, pruneSessions } from "./state.mjs";
 import { treeFingerprint, isGitRepo, git } from "./util.mjs";
 
 const SHELL_TOOLS = /^(bash|sh|shell|powershell|pwsh|run_shell_command|run_command|run_in_terminal|exec|exec_command|execute|execute_bash|execute_command|terminal|local_shell|command)$/i;
 const READ_TOOLS = /^(read|read_file|read_many_files|view|view_file|open_file|cat|notebookread|get_file|readfile)$/i;
-const SEARCH_TOOLS = /^(grep|glob|ls|list|list_dir|list_directory|search|search_file_content|find|file_search|codebase_search|grep_search)$/i;
+const SEARCH_TOOLS = /^(grep|glob|ls|list|list_dir|list_directory|search|search_file_content|find|file_search|codebase_search|grep_search|find_by_name|semantic_search)$/i;
+// search tools that return contents or match information (lines, counts, "file matches")
+const CONTENT_SEARCH = /^(grep|search|search_file_content|codebase_search|grep_search|semantic_search)$/i;
+const ROOT_KEYS = ["path", "Path", "directory", "dir_path", "dirPath", "SearchPath", "searchPath", "SearchDirectory", "DirectoryPath", "cwd"];
+const INCLUDE_KEYS = ["glob", "include", "includes", "Includes", "includePattern", "include_pattern", "file_pattern", "filePattern", "files", "FilePattern"];
+const EXCLUDE_KEYS = ["exclude", "excludes", "Excludes", "excludePattern", "exclude_pattern"];
 const WRITE_TOOLS = /^(write|edit|multiedit|write_file|edit_file|replace|create|create_file|str_replace_editor|str_replace_based_edit_tool|str_replace|apply_patch|applypatch|notebookedit|delete|delete_file|insert|patch|write_to_file|replace_file_content|multi_edit)$/i;
 
 const CMD_KEYS = ["command", "CommandLine", "commandLine", "cmd", "script"];
@@ -23,15 +29,10 @@ function parseMaybeJson(v) {
   }
 }
 
-/** Paths touched by a Codex/Droid apply_patch body. */
-export function patchPaths(patch) {
-  const out = [];
-  for (const m of String(patch).matchAll(/^\*\*\*\s+(?:Add|Update|Delete)\s+File:\s*(.+?)\s*$|^\*\*\*\s+Move to:\s*(.+?)\s*$|^(?:\+\+\+|---)\s+(?:[ab]\/)?(.+?)\s*$/gm)) {
-    const p = m[1] || m[2] || m[3];
-    if (p && p !== "/dev/null") out.push(p);
-  }
-  return [...new Set(out)];
-}
+/** Paths touched by a Codex/Droid apply_patch body (or a unified diff). */
+export { patchPaths };
+
+const strings = (v) => (typeof v === "string" ? [v] : Array.isArray(v) ? v.filter((x) => typeof x === "string") : []);
 
 /** Normalize any agent payload into { tool, kind, command, paths, sessionId, cwd, stopActive, raw }. */
 export function normalize(payload, agent) {
@@ -77,16 +78,26 @@ export function normalize(payload, agent) {
   else if (WRITE_TOOLS.test(name)) kind = "write";
   else if (command) kind = "shell";
   else if (paths.length) kind = /read|view|get|list|search|find/i.test(name) ? "read" : "write";
-  if (kind === "search") {
-    // only the search root is a path; patterns are not
-    const root = input.path ?? input.Path ?? input.directory;
-    paths.length = 0;
-    if (typeof root === "string") paths.push(root);
+  let search = null;
+  if (kind === "search" || (kind === "read" && INCLUDE_KEYS.some((k) => input[k] != null))) {
+    // the root is a path; the filter decides which files the search reads
+    const roots = ROOT_KEYS.flatMap((k) => strings(input[k]));
+    if (Array.isArray(input.target_directories)) roots.push(...strings(input.target_directories));
+    search = {
+      roots: kind === "search" ? roots : [],
+      include: INCLUDE_KEYS.flatMap((k) => strings(input[k])),
+      exclude: EXCLUDE_KEYS.flatMap((k) => strings(input[k])),
+      content: kind === "read" || CONTENT_SEARCH.test(name),
+    };
+    if (kind === "search") {
+      paths.length = 0;
+      paths.push(...roots);
+    }
   }
   const cwd = p.cwd || (Array.isArray(p.workspace_roots) ? p.workspace_roots[0] : null) || p.workspaceRoot || (Array.isArray(p.workspacePaths) ? p.workspacePaths[0] : null) || null;
   const sessionId = p.session_id ?? p.sessionId ?? p.conversation_id ?? p.conversationId ?? p.rootConversationId ?? "default";
   const stopActive = Boolean(p.stop_hook_active || p.continuationActive || (typeof p.loop_count === "number" && p.loop_count > 0));
-  return { agent, tool: name, kind, command, paths, cwd, sessionId: String(sessionId), stopActive, raw: p };
+  return { agent, tool: name, kind, command, paths, search, cwd, sessionId: String(sessionId), stopActive, raw: p };
 }
 
 // ------------------------------------------------------------------ responses per dialect
@@ -220,8 +231,16 @@ export function handlePreTool(ctx, ev) {
     for (const h of r.hits) (h.decision === "deny" ? deny : ask).push(`${h.id}: ${h.reason}`);
   } else if (ev.kind === "mcp") {
     take(decideMcp(policy, ev.tool), ev.tool);
-  } else if (ev.kind === "read" || ev.kind === "search") {
-    for (const p of ev.paths) take(decidePath(ctx, policy, p, "read", cwd), `read ${p}`);
+  } else if (ev.kind === "search") {
+    const roots = ev.search?.roots?.length ? ev.search.roots : ["."];
+    for (const root of roots) take(decideSearch(ctx, policy, { root, include: ev.search?.include, exclude: ev.search?.exclude, content: ev.search?.content }, cwd), `${ev.tool} ${root}`);
+  } else if (ev.kind === "read") {
+    for (const p of ev.paths) {
+      // read_many_files and friends accept globs: every match is read
+      if (/[*?[{]/.test(p)) take(decideReadGlobs(ctx, policy, [p], cwd), `read ${p}`);
+      else take(decidePath(ctx, policy, p, "read", cwd), `read ${p}`);
+    }
+    if (ev.search?.include?.length) take(decideReadGlobs(ctx, policy, ev.search.include, cwd), `read ${ev.search.include.join(", ")}`);
   } else if (ev.kind === "write") {
     for (const p of ev.paths) take(decidePath(ctx, policy, p, "write", cwd), `write ${p}`);
   }

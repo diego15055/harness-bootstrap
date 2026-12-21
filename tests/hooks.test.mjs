@@ -106,3 +106,25 @@ test("managed block survives a deleted end marker", () => {
   assert.equal(out.split(BEGIN).length - 1, 1);
   assert.match(out, /# user notes/);
 });
+
+test("search tools: the filter is part of the decision, in every dialect", async () => {
+  const root = tmpDir("hb-search-");
+  gitInit(root);
+  write(root, { ".gitignore": ".env\n", ".env": "A=1\n", "src/a.ts": "export const a = 1;\n" });
+  run("git", ["add", "-A"], { cwd: root });
+  run("git", ["commit", "-qm", "init"], { cwd: root });
+  const ctx = memCtx({ project: { tier: "commercial" } }, root);
+  const pre = (agent, payload) => runHook(ctx, "pre-tool", agent, JSON.stringify({ cwd: root, ...payload }), {});
+  const grep = (input) => pre("claude", { hook_event_name: "PreToolUse", tool_name: "Grep", tool_input: { pattern: "A", ...input } });
+  assert.match((await grep({ path: ".", glob: ".env*", output_mode: "content" })).stdout, /"permissionDecision":"deny".*\.env/);
+  assert.match((await grep({ glob: ".env*" })).stdout, /deny/, "files_with_matches still answers questions about the file");
+  assert.equal((await grep({ path: ".", output_mode: "content" })).stdout, "", "git-ignored .env is not searched without a filter");
+  assert.equal((await grep({ path: "src", glob: "*.ts" })).stdout, "");
+  assert.equal((await pre("claude", { hook_event_name: "PreToolUse", tool_name: "Glob", tool_input: { pattern: ".env*" } })).stdout, "", "names only");
+  const gemini = await pre("gemini", { hook_event_name: "BeforeTool", tool_name: "search_file_content", tool_input: { pattern: "A", include: ".env" } });
+  assert.match(gemini.stdout, /"decision":"deny"/);
+  const many = await pre("gemini", { hook_event_name: "BeforeTool", tool_name: "read_many_files", tool_input: { paths: ["**/.env*"] } });
+  assert.match(many.stdout, /"decision":"deny"/);
+  const ev = normalize({ tool_name: "grep_search", tool_input: { SearchPath: root, Query: "A", Includes: [".env"] } }, "windsurf");
+  assert.deepEqual(ev.search, { roots: [root], include: [".env"], exclude: [], content: true });
+});

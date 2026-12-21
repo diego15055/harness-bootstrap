@@ -20,6 +20,9 @@ reports within 5 business days and to agree on a disclosure date with you.
   script injection…), especially when trivially evadable.
 - **Integrity:** ways for an agent to alter the engine, policy, guards, baseline or CI gate without a
   human noticing; baseline growth that CI does not reject.
+- **Policy bypass:** a command line, search or tool call that reads or writes a protected path, or
+  runs a denied command, while the policy allows it: through quoting, expansions, globs, `cd`,
+  global options, wrappers, inline code, search filters or agent-specific payload shapes.
 - **Supply chain:** anything that would make the engine fetch or execute remote code. It must never
   do either.
 
@@ -28,6 +31,12 @@ reports within 5 business days and to agree on a disclosure date with you.
 - The harness is a set of guardrails, not a sandbox. An agent with unrestricted shell access and a
   determined adversarial prompt can do anything the user's account can; run untrusted agents in an
   isolated environment. Reports that only restate this are out of scope.
+- The command policy judges what a command line would do, not what the programs it starts do
+  afterwards. Out of scope: code in script files or project scripts the command runs (`bash x.sh`,
+  `npm run x`, `make`), paths an inline program builds from non-literal data (encoded, computed or
+  fetched strings), commands run in containers or on other hosts, and changes made by tools the
+  policy does not model. In scope: any spelling of a command line, path or option that makes the
+  policy misjudge what the line itself names, as listed above.
 - Findings in third-party agents themselves (report those to their vendors).
 - Missing rules for a technology the packs do not claim to cover (open a normal issue).
 
