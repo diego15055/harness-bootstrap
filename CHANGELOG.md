@@ -51,6 +51,9 @@ projects is `engine/VERSION`; `scaffold --upgrade` reads this file to tell users
     value is unknown (asked) instead;
   - globs, brace products and alternatives beyond their limits were cut silently; they are now
     judged as paths known only at run time, or asked.
+- Fourth review, fixed: an unmodeled program given a variable whose value is unknown is asked (command
+  output such as `kill $(lsof -t …)` is still not followed); a flag cluster whose last letter takes
+  the next word (`sudo -Xu x cmd`) is also judged as if that word were the command.
 - Programs the policy does not model are asked when given a read- or write-denied file
   (`mytool .env`, `node x.js .env`, `docker run --env-file .env`).
 - `git diff`, `log`, `blame`, `grep`, `add`, `stash` and `hash-object` read the paths they are given

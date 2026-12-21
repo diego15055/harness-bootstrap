@@ -428,6 +428,9 @@ function judgeSegment(st, seg, depth, piped = null) {
   matchRules(st, seg, a);
   if (a.kind !== "cmd") return;
   if (!seg.expanded) for (const script of a.split) judgeScript(st, script, depth + 1);
+  // a flag cluster whose last letter takes the next word (sudo -Xu x cmd): the word may instead be
+  // the command, if an earlier letter took the rest of the cluster; judge that reading too
+  for (const words of a.alts || []) judgeSegment(st, { words, redirs: [], expanded: seg.expanded }, depth + 1, piped);
   if (!seg.expanded) {
     // braces, field splitting and globs can add words, which moves every later argument
     // (grep {KEY,.env} is grep KEY .env); and a pattern in the command name picks the program
@@ -662,7 +665,12 @@ function judgeOperands(st, fx, a) {
     for (const base of st.bases) {
       if (base === UNKNOWN) continue;
       for (const alt of expandWord(st, tok, base)) {
-        if (hasUnknown(alt)) continue;
+        if (hasUnknown(alt)) {
+          // a variable whose value is unknown (unset, read, too many values) may name anything;
+          // command output ($(…), `…`) is not followed: kill $(lsof -t …) stays quiet
+          if (tok.pat.includes("\uE009")) judgeUncertain(st, toAbs(alt, base), "read", {}, tok);
+          continue;
+        }
         const abs = toAbs(alt, base);
         const paths = hasGlob(abs) ? shellGlob(abs, { dot: st.dotglob }) : [abs];
         if (paths.truncated) st.hits.push({ decision: "ask", id: "path:read", reason: `${program} is given ${tok.v} — the pattern matches too many files to check. Name the files.` });

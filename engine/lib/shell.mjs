@@ -419,7 +419,7 @@ const RUNNERS = {
  */
 export function analyze(seg) {
   const w = [...seg.words];
-  const out = { assigns: [], chdir: [], reads: [], xargs: false, split: [], prefixes: [] };
+  const out = { assigns: [], chdir: [], reads: [], xargs: false, split: [], prefixes: [], alts: [] };
   while (w.length) {
     const head = w[0];
     const v = head.v;
@@ -468,6 +468,7 @@ export function analyze(seg) {
             if (!p.opts?.includes("-" + o[j])) continue;
             name = "-" + o[j];
             const rest = o.slice(j + 1);
+            if (!rest && j > 1 && w.length) out.alts.push([...w]);
             val = rest ? { v: rest, pat: t.pat.endsWith(rest) ? t.pat.slice(t.pat.length - rest.length) : rest, dyn: t.dyn } : w.shift() ?? null;
             break;
           }
