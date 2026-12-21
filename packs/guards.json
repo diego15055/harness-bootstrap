@@ -1,0 +1,32 @@
+{
+  "$comment": "Which core guards scaffold enables: minimum tier and optional `when` (rule `when` syntax). Guards not enabled stay installed and can be turned on in harness/config.json (guards.enabled).",
+  "guards": {
+    "secrets":             { "tier": "mvp" },
+    "env-files":           { "tier": "mvp" },
+    "conflict-markers":    { "tier": "mvp" },
+    "dangerous-code":      { "tier": "mvp" },
+    "shell-safety":        { "tier": "mvp" },
+    "test-integrity":      { "tier": "mvp" },
+    "suppressions":        { "tier": "mvp" },
+    "tls-verify-off":      { "tier": "mvp" },
+    "ci-hardening":        { "tier": "mvp" },
+    "boundaries":          { "tier": "mvp" },
+    "sql-injection":       { "tier": "mvp", "when": "flag:sql|archetype:backend-service|archetype:worker|archetype:data-pipeline" },
+    "destructive-sql":     { "tier": "mvp", "when": "flag:sql|archetype:data-pipeline" },
+    "tenant-from-input":   { "tier": "mvp", "when": "flag:multiTenant" },
+    "dangerous-html":      { "tier": "mvp", "when": "archetype:web-frontend|archetype:desktop-app|archetype:mobile-app|archetype:backend-service|flag:llm" },
+    "cors-wildcard":       { "tier": "mvp", "when": "archetype:backend-service|archetype:web-frontend|archetype:worker" },
+    "deps-pinning":        { "tier": "commercial" },
+    "layers":              { "tier": "commercial" },
+    "weak-crypto":         { "tier": "commercial" },
+    "docker-hardening":    { "tier": "commercial" },
+    "debug-artifacts":     { "tier": "commercial" },
+    "large-files":         { "tier": "commercial" },
+    "csp-unsafe":          { "tier": "commercial", "when": "archetype:web-frontend|archetype:backend-service|archetype:desktop-app" },
+    "iac-exposure":        { "tier": "commercial", "when": "archetype:infra|stack:terraform|stack:opentofu|stack:kubernetes|stack:helm|stack:pulumi" },
+    "migration-immutable": { "tier": "commercial", "when": "flag:sql" },
+    "pii-logging":         { "tier": "commercial", "when": "flag:pii" },
+    "float-money":         { "tier": "commercial", "when": "flag:money" },
+    "naive-time":          { "tier": "critical" }
+  }
+}

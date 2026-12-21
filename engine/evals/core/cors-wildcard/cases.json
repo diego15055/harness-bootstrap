@@ -1,0 +1,12 @@
+[
+  {
+    "as": "src/server.ts",
+    "content": "app.use(cors({ origin: '*', credentials: true }));\n",
+    "expect": 1
+  },
+  {
+    "as": "src/ok.ts",
+    "content": "app.use(cors({ origin: config.allowedOrigins, credentials: true }));\n",
+    "expect": 0
+  }
+]

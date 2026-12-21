@@ -1,0 +1,22 @@
+[
+  {
+    "as": ".github/workflows/triage.yml",
+    "content": "on: issues\npermissions:\n  contents: read\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          echo \"${{ github.event.issue.title }}\"\n",
+    "expect": 1
+  },
+  {
+    "as": ".github/workflows/prt.yml",
+    "content": "on:\n  pull_request_target:\npermissions:\n  contents: read\njobs:\n  b:\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n        with:\n          ref: ${{ github.event.pull_request.head.sha }}\n",
+    "expect": 1
+  },
+  {
+    "as": ".github/workflows/nop.yml",
+    "content": "on: push\njobs:\n  b:\n    steps:\n      - run: make\n",
+    "expect": 1
+  },
+  {
+    "as": ".github/workflows/ok.yml",
+    "content": "on: issues\npermissions:\n  contents: read\njobs:\n  t:\n    steps:\n      - env:\n          TITLE: ${{ github.event.issue.title }}\n        run: |\n          echo \"$TITLE\"\n",
+    "expect": 0
+  }
+]

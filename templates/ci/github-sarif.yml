@@ -1,0 +1,9 @@
+      - name: Guard findings as SARIF
+        if: always()
+        run: node harness/bin/harness.mjs guard --all-findings --format sarif --out harness-guards.sarif || true
+      - name: Upload SARIF to code scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@{{pins.uploadSarif}}
+        with:
+          sarif_file: harness-guards.sarif
+          category: harness-guards

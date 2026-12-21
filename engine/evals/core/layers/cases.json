@@ -1,0 +1,140 @@
+[
+  {
+    "as": "services/api/src/domain/order.ts",
+    "config": {
+      "components": [
+        {
+          "name": "web",
+          "path": "apps/web",
+          "archetype": "web-frontend",
+          "dependsOn": [
+            "ui"
+          ],
+          "packageNames": [
+            "@acme/web"
+          ]
+        },
+        {
+          "name": "api",
+          "path": "services/api",
+          "archetype": "backend-service",
+          "dependsOn": [],
+          "packageNames": [
+            "@acme/api"
+          ],
+          "layers": [
+            {
+              "name": "api",
+              "path": "src/api",
+              "mayImport": [
+                "domain",
+                "db"
+              ]
+            },
+            {
+              "name": "domain",
+              "path": "src/domain",
+              "mayImport": []
+            },
+            {
+              "name": "db",
+              "path": "src/db",
+              "mayImport": [
+                "domain"
+              ]
+            }
+          ]
+        },
+        {
+          "name": "ui",
+          "path": "packages/ui",
+          "archetype": "library",
+          "dependsOn": [],
+          "packageNames": [
+            "@acme/ui"
+          ]
+        },
+        {
+          "name": "worker",
+          "path": "services/worker",
+          "archetype": "worker",
+          "dependsOn": [],
+          "packageNames": [
+            "worker"
+          ]
+        }
+      ]
+    },
+    "content": "import { repo } from \"../db/order-repo\";\nimport { handler } from \"../api/routes\";\n",
+    "expect": 2
+  },
+  {
+    "as": "services/api/src/api/routes.ts",
+    "config": {
+      "components": [
+        {
+          "name": "web",
+          "path": "apps/web",
+          "archetype": "web-frontend",
+          "dependsOn": [
+            "ui"
+          ],
+          "packageNames": [
+            "@acme/web"
+          ]
+        },
+        {
+          "name": "api",
+          "path": "services/api",
+          "archetype": "backend-service",
+          "dependsOn": [],
+          "packageNames": [
+            "@acme/api"
+          ],
+          "layers": [
+            {
+              "name": "api",
+              "path": "src/api",
+              "mayImport": [
+                "domain",
+                "db"
+              ]
+            },
+            {
+              "name": "domain",
+              "path": "src/domain",
+              "mayImport": []
+            },
+            {
+              "name": "db",
+              "path": "src/db",
+              "mayImport": [
+                "domain"
+              ]
+            }
+          ]
+        },
+        {
+          "name": "ui",
+          "path": "packages/ui",
+          "archetype": "library",
+          "dependsOn": [],
+          "packageNames": [
+            "@acme/ui"
+          ]
+        },
+        {
+          "name": "worker",
+          "path": "services/worker",
+          "archetype": "worker",
+          "dependsOn": [],
+          "packageNames": [
+            "worker"
+          ]
+        }
+      ]
+    },
+    "content": "import { Order } from \"../domain/order\";\nimport { repo } from \"../db/order-repo\";\n",
+    "expect": 0
+  }
+]

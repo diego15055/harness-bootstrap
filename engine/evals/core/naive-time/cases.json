@@ -1,0 +1,27 @@
+[
+  {
+    "as": "src/report.ts",
+    "content": "const today = new Date().toISOString().slice(0, 10);\n",
+    "expect": 1
+  },
+  {
+    "as": "src/jobs.py",
+    "content": "now = datetime.utcnow()\n",
+    "expect": 1
+  },
+  {
+    "as": "db/migrations/0001.sql",
+    "content": "CREATE TABLE e (\n  created_at TIMESTAMP NOT NULL\n);\n",
+    "expect": 1
+  },
+  {
+    "as": "db/migrations/0002.sql",
+    "content": "CREATE TABLE e (\n  created_at TIMESTAMPTZ NOT NULL,\n  at timestamp with time zone\n);\n",
+    "expect": 0
+  },
+  {
+    "as": "src/ok.py",
+    "content": "now = datetime.now(timezone.utc)\n",
+    "expect": 0
+  }
+]

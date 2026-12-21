@@ -1,0 +1,12 @@
+[
+  {
+    "as": "src/auth.ts",
+    "content": "logger.info({ email, password });\nconsole.log('login', user.cpf);\nlog.debug(req.body);\n",
+    "expect": 3
+  },
+  {
+    "as": "src/ok.ts",
+    "content": "logger.info(\"email sent\", { userId });\nlogger.info({ requestId, outcome: 'ok' });\n",
+    "expect": 0
+  }
+]

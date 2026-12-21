@@ -1,0 +1,12 @@
+[
+  {
+    "as": "src/headers.ts",
+    "content": "res.setHeader('Content-Security-Policy', \"default-src 'self'; script-src 'self' 'unsafe-inline'\");\n",
+    "expect": 1
+  },
+  {
+    "as": "src/ok.ts",
+    "content": "res.setHeader('Content-Security-Policy', `default-src 'self'; script-src 'nonce-${nonce}' 'strict-dynamic'; style-src 'self' 'unsafe-inline'`);\n",
+    "expect": 0
+  }
+]

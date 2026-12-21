@@ -1,0 +1,5 @@
+#!/bin/sh
+# harness-bootstrap · pre-commit: guards on staged content (fast, deterministic).
+# Bypassing hooks (--no-verify) is denied to agents by policy; CI runs the same checks anyway.
+command -v node >/dev/null 2>&1 || { echo "harness: node not found; skipping pre-commit guards (CI still enforces them)" >&2; exit 0; }
+exec node harness/bin/harness.mjs guard --staged

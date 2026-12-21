@@ -1,0 +1,32 @@
+[
+  {
+    "project": {
+      "files": [
+        ".env",
+        "src/a.ts"
+      ]
+    },
+    "expect": 1
+  },
+  {
+    "project": {
+      "files": [
+        "certs/server.pem",
+        "infra/terraform.tfstate"
+      ],
+      "contents": {}
+    },
+    "expect": 2
+  },
+  {
+    "project": {
+      "files": [
+        ".env.example",
+        "keys/id_rsa.pub",
+        "test/fixtures/.env",
+        "src/a.ts"
+      ]
+    },
+    "expect": 0
+  }
+]

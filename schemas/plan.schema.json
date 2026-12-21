@@ -1,0 +1,669 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:harness-bootstrap:schema:plan:v1",
+  "title": "harness-bootstrap plan",
+  "description": "Output of the interview (greenfield) or of detect + review (brownfield); input of scripts/scaffold.mjs. Approved by the user at gate G1 before anything is written.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "project"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "mode": {
+      "enum": [
+        "greenfield",
+        "brownfield"
+      ],
+      "default": "greenfield"
+    },
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+        },
+        "summary": {
+          "type": "string",
+          "description": "One line: what the product does and for whom."
+        },
+        "tier": {
+          "enum": [
+            "mvp",
+            "commercial",
+            "critical"
+          ],
+          "default": "commercial"
+        },
+        "languages": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "code": {
+              "type": "string",
+              "default": "en",
+              "description": "Identifiers, comments, commit messages."
+            },
+            "docs": {
+              "type": "string",
+              "default": "en",
+              "description": "Prose in docs/ (brief, architecture, ADRs, progress)."
+            },
+            "conversation": {
+              "type": "string",
+              "default": "en",
+              "description": "Language agents use with the user."
+            }
+          }
+        }
+      }
+    },
+    "components": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/component"
+      }
+    },
+    "aliases": {
+      "type": "object",
+      "description": "Extra scope aliases, e.g. {\"@migrations\": [\"services/*/migrations/**\"]}. @llm is added automatically for components whose stack includes llm.",
+      "patternProperties": {
+        "^@[a-z][a-z0-9-]*$": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "flags": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sql": {
+          "type": "boolean"
+        },
+        "multiTenant": {
+          "type": "boolean"
+        },
+        "pii": {
+          "type": "boolean"
+        },
+        "money": {
+          "type": "boolean"
+        },
+        "concurrency": {
+          "type": "boolean",
+          "description": "Contested resources (stock, slots, balances)."
+        },
+        "llm": {
+          "type": "boolean",
+          "description": "The product calls LLMs, runs RAG or ships agents."
+        },
+        "auth": {
+          "enum": [
+            "none",
+            "oidc",
+            "jwt",
+            "session",
+            "apikey",
+            "mtls"
+          ],
+          "default": "none"
+        },
+        "events": {
+          "type": "boolean"
+        },
+        "publicApi": {
+          "type": "boolean"
+        },
+        "compliance": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "lgpd",
+              "gdpr",
+              "pci",
+              "hipaa",
+              "soc2",
+              "iso27001"
+            ]
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "agents": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "claude",
+              "codex",
+              "antigravity",
+              "gemini",
+              "cursor",
+              "copilot",
+              "devin",
+              "kiro",
+              "droid",
+              "cline",
+              "opencode",
+              "amp",
+              "zed",
+              "junie",
+              "goose",
+              "aider"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "entryBudgetTokens": {
+          "type": "integer",
+          "minimum": 400,
+          "maximum": 4000,
+          "default": 1200
+        }
+      }
+    },
+    "ci": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "enum": [
+            "auto",
+            "github",
+            "gitlab",
+            "none"
+          ],
+          "default": "auto"
+        },
+        "sarif": {
+          "type": "boolean",
+          "default": false,
+          "description": "Upload guard findings to code scanning (GitHub)."
+        },
+        "nodeVersion": {
+          "type": "integer",
+          "minimum": 18,
+          "default": 22
+        },
+        "timeoutMinutes": {
+          "type": "integer",
+          "minimum": 5,
+          "default": 30
+        },
+        "defaultBranch": {
+          "type": "string"
+        }
+      }
+    },
+    "rules": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "include": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true,
+          "description": "Pack rule IDs to add even if tier/when would skip them."
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true,
+          "description": "Pack rule IDs to leave out (record why in the ADR)."
+        },
+        "custom": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rule"
+          },
+          "description": "Project rules (business invariants, local conventions) written to harness/rules/project.md."
+        }
+      }
+    },
+    "guards": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enable": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "disable": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true,
+          "description": "Globs no guard scans (vendored, generated)."
+        },
+        "options": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "skills": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "hooks": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "stopGate": {
+          "enum": [
+            "off",
+            "warn",
+            "block"
+          ]
+        }
+      }
+    },
+    "verify": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "fast": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "timeoutSec": {
+          "type": "integer",
+          "minimum": 60
+        }
+      }
+    },
+    "baseline": {
+      "type": "boolean",
+      "description": "Accept pre-existing guard findings into a shrink-only baseline. Default: true for brownfield."
+    },
+    "gitHooks": {
+      "type": "boolean",
+      "default": true
+    },
+    "brief": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "answers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "answer"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "question": {
+                "type": "string"
+              },
+              "answer": {
+                "type": "string"
+              },
+              "origin": {
+                "enum": [
+                  "user",
+                  "assumed",
+                  "detected"
+                ]
+              }
+            }
+          }
+        },
+        "scopeIn": {
+          "type": "string"
+        },
+        "scopeOut": {
+          "type": "string"
+        },
+        "invariants": {
+          "type": "string"
+        },
+        "approvedBy": {
+          "type": "string"
+        }
+      }
+    },
+    "ux": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "direction": {
+          "type": "string"
+        },
+        "adr": {
+          "type": "string"
+        },
+        "tokens": {
+          "type": "string"
+        },
+        "kit": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "loadBefore": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "antiSlop": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "progress": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "next": {
+          "type": "string"
+        }
+      }
+    },
+    "roadmap": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "next": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        }
+      }
+    }
+  },
+  "$defs": {
+    "component": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "path",
+        "archetype"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*$"
+        },
+        "path": {
+          "type": "string",
+          "description": "Relative to the repository root; \".\" for a single-component repo."
+        },
+        "archetype": {
+          "enum": [
+            "web-frontend",
+            "mobile-app",
+            "desktop-app",
+            "backend-service",
+            "worker",
+            "data-pipeline",
+            "ml-model",
+            "infra",
+            "library",
+            "cli",
+            "embedded",
+            "game",
+            "docs"
+          ]
+        },
+        "stack": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true,
+          "description": "Lower-case technology tags (typescript, fastify, postgres, llm…)."
+        },
+        "packageNames": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "dependsOn": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true,
+          "description": "The only components this one may import (boundaries guard)."
+        },
+        "commands": {
+          "type": "object",
+          "properties": {
+            "format": {
+              "type": "string"
+            },
+            "lint": {
+              "type": "string"
+            },
+            "typecheck": {
+              "type": "string"
+            },
+            "test": {
+              "type": "string"
+            },
+            "build": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "path"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string",
+                "description": "Relative to the component path."
+              },
+              "mayImport": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "uniqueItems": true
+              }
+            }
+          }
+        },
+        "importAliases": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "JS/TS import prefixes and the repository path they resolve to, e.g. {\"@/\": \"apps/web/src\"} (tsconfig paths, bundler aliases). Lets the layers and boundaries guards follow aliased imports."
+        },
+        "moduleRoot": {
+          "type": "string",
+          "description": "Directory, relative to the component, that corresponds to the root of its packageNames (e.g. \"src\" when package `acme` lives in src/), so imports like acme.domain.x resolve to files."
+        },
+        "moduleRoots": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true,
+          "description": "Top-level module names that live at the component root (Python/Java absolute imports such as `app` or `domain`), so `app.domain.x` resolves to app/domain/x."
+        }
+      }
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "level",
+        "title",
+        "scope",
+        "verify",
+        "body"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9]*(-[A-Z0-9]+)*-[0-9]{2,3}$"
+        },
+        "level": {
+          "enum": [
+            "MUST",
+            "SHOULD",
+            "MAY"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 90
+        },
+        "scope": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "uniqueItems": true,
+              "minItems": 1
+            }
+          ]
+        },
+        "verify": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "uniqueItems": true,
+              "minItems": 1
+            }
+          ]
+        },
+        "refs": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "uniqueItems": true
+            }
+          ]
+        },
+        "origin": {
+          "type": "string"
+        },
+        "tags": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "uniqueItems": true
+            }
+          ]
+        },
+        "body": {
+          "type": "string",
+          "description": "≤ 120 words: the invariant, how to comply, the allowed exception."
+        }
+      }
+    }
+  }
+}

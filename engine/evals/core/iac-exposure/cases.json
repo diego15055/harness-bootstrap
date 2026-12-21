@@ -1,0 +1,17 @@
+[
+  {
+    "as": "infra/sg.tf",
+    "content": "resource \"aws_security_group\" \"db\" {\n  ingress {\n    from_port   = 5432\n    to_port     = 5432\n    protocol    = \"tcp\"\n    cidr_blocks = [\"0.0.0.0/0\"]\n  }\n}\nresource \"aws_db_instance\" \"x\" {\n  publicly_accessible = true\n}\n",
+    "expect": 2
+  },
+  {
+    "as": "k8s/deploy.yaml",
+    "content": "apiVersion: apps/v1\nkind: Deployment\nspec:\n  template:\n    spec:\n      hostNetwork: true\n      containers:\n        - name: a\n          securityContext:\n            privileged: true\n",
+    "expect": 2
+  },
+  {
+    "as": "infra/ok.tf",
+    "content": "resource \"aws_security_group\" \"web\" {\n  ingress {\n    from_port   = 443\n    to_port     = 443\n    protocol    = \"tcp\"\n    cidr_blocks = [\"0.0.0.0/0\"]\n  }\n}\n",
+    "expect": 0
+  }
+]

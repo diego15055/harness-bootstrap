@@ -1,0 +1,12 @@
+[
+  {
+    "as": "src/Comment.tsx",
+    "content": "export const C = ({ html }) => <div dangerouslySetInnerHTML={{ __html: html }} />;\n",
+    "expect": 1
+  },
+  {
+    "as": "src/ok.tsx",
+    "content": "export const C = ({ html }) => <div dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(html) }} />;\nel.innerHTML = '';\n",
+    "expect": 0
+  }
+]

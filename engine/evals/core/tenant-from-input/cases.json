@@ -1,0 +1,22 @@
+[
+  {
+    "as": "src/orders.ts",
+    "content": "const tenantId = req.body.tenantId;\nconst { orgId } = req.query;\n",
+    "expect": 2
+  },
+  {
+    "as": "src/orders.py",
+    "content": "tenant_id = request.args.get(\"tenant_id\")\n",
+    "expect": 1
+  },
+  {
+    "as": "src/ok.ts",
+    "content": "const tenantId = req.auth.claims.tenant_id;\nif (req.params.tenantId !== tenantId) throw forbidden();\n",
+    "expect": 1
+  },
+  {
+    "as": "src/ok2.ts",
+    "content": "const tenantId = ctx.principal.tenantId;\n",
+    "expect": 0
+  }
+]

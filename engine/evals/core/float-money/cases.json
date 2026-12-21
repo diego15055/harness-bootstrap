@@ -1,0 +1,22 @@
+[
+  {
+    "as": "db/migrations/0001.sql",
+    "content": "CREATE TABLE orders (\n  id uuid PRIMARY KEY,\n  total_amount DOUBLE PRECISION NOT NULL,\n  fee REAL\n);\n",
+    "expect": 2
+  },
+  {
+    "as": "src/models.py",
+    "content": "class Order(models.Model):\n    price = models.FloatField()\n",
+    "expect": 1
+  },
+  {
+    "as": "src/Order.java",
+    "content": "private double balance;\n",
+    "expect": 1
+  },
+  {
+    "as": "db/migrations/0002.sql",
+    "content": "CREATE TABLE orders (\n  total_cents BIGINT NOT NULL,\n  currency CHAR(3) NOT NULL,\n  rate NUMERIC(12,6)\n);\n",
+    "expect": 0
+  }
+]

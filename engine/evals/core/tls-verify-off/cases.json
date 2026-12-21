@@ -1,0 +1,22 @@
+[
+  {
+    "as": "src/http.ts",
+    "content": "const agent = new https.Agent({ rejectUnauthorized: false });\n",
+    "expect": 1
+  },
+  {
+    "as": "src/http.py",
+    "content": "requests.get(url, verify=False)\n",
+    "expect": 1
+  },
+  {
+    "as": "src/http.go",
+    "content": "tls := &tls.Config{InsecureSkipVerify: true}\n",
+    "expect": 1
+  },
+  {
+    "as": "src/ok.ts",
+    "content": "const agent = new https.Agent({ ca: fs.readFileSync(caPath) });\n",
+    "expect": 0
+  }
+]

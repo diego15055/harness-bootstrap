@@ -1,0 +1,17 @@
+[
+  {
+    "as": "src/token.ts",
+    "content": "const token = Math.random().toString(36);\nconst h = crypto.createHash('md5').update(x).digest('hex');\n",
+    "expect": 2
+  },
+  {
+    "as": "src/crypt.py",
+    "content": "cipher = AES.new(key, AES.MODE_ECB)\n",
+    "expect": 1
+  },
+  {
+    "as": "src/ok.ts",
+    "content": "const token = crypto.randomBytes(32).toString('hex');\nconst h = crypto.createHash('sha256');\n",
+    "expect": 0
+  }
+]

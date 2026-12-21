@@ -1,0 +1,13 @@
+{
+  "$comment": "Project skills installed into harness/skills/ by scaffold. A skill is installed when its tier is reached and `when` holds (same syntax as rule `when`), or when any selected rule verifies with skill:<name>. Skills marked template have {{placeholders}} filled from the plan.",
+  "skills": [
+    { "name": "feature-workflow", "tier": "mvp" },
+    { "name": "session-handoff", "tier": "mvp" },
+    { "name": "harness-evolve", "tier": "mvp" },
+    { "name": "security-review", "tier": "mvp" },
+    { "name": "adr-writer", "tier": "commercial" },
+    { "name": "privacy-review", "tier": "mvp", "when": "flag:pii" },
+    { "name": "backend-craft", "tier": "mvp", "when": "archetype:backend-service|archetype:worker" },
+    { "name": "frontend-craft", "tier": "mvp", "when": "archetype:web-frontend|archetype:mobile-app|archetype:desktop-app|archetype:game", "template": true }
+  ]
+}

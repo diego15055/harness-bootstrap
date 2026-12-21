@@ -1,0 +1,17 @@
+{
+  "name": "harness-bootstrap",
+  "version": "1.0.0",
+  "description": "Agent-agnostic, enterprise-grade harness for AI coding agents: path-scoped rules, deterministic guards, hooks, CI gate and session memory for any repository.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "test:unit": "node --test tests/glob.test.mjs tests/policy.test.mjs tests/rules.test.mjs tests/guards.test.mjs tests/hooks.test.mjs tests/schema.test.mjs",
+    "test:e2e": "node --test tests/e2e.test.mjs",
+    "eval": "node engine/bin/harness.mjs eval --all",
+    "detect": "node scripts/detect.mjs --format text"
+  },
+  "keywords": ["ai-agents", "agents-md", "harness", "guardrails", "claude-code", "codex", "cursor", "copilot", "gemini", "antigravity", "agent-skills", "devsecops"]
+}

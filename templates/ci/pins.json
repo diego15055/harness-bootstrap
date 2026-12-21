@@ -1,0 +1,13 @@
+{
+  "$comment": "Commit SHAs for actions used by generated workflows (resolved with git ls-remote on 2026-12-20). Update them together; keep the version comment in sync.",
+  "actions/checkout": { "sha": "3d3c42e5aac5ba805825da76410c181273ba90b1", "version": "v7.0.1" },
+  "actions/setup-node": { "sha": "8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce", "version": "v7.2.0" },
+  "actions/setup-python": { "sha": "6d4fd22b20465ccc0f7354476588e8df7c9ca0e0", "version": "v7.1.0" },
+  "actions/setup-go": { "sha": "d8cbb8045d7f43706b9177cceb36c1f91a6644d5", "version": "v7.1.0" },
+  "actions/setup-java": { "sha": "d1374f8ac74474200d16ef8ecee22c7ae7a51880", "version": "v6.3.0" },
+  "actions/setup-dotnet": { "sha": "0f4a354dd5547a28c70b7853dbd95d5b67886e73", "version": "v6.1.0" },
+  "pnpm/action-setup": { "sha": "73e46992e05b19abd31f2f3c20e0e7370d762115", "version": "v6.1.1" },
+  "astral-sh/setup-uv": { "sha": "36300bab3f61b84e19f32b6bd26b7897f3c7e951", "version": "v10.4.2" },
+  "oven-sh/setup-bun": { "sha": "0c5077e51419868618aeaa5fe8019c62421857d6", "version": "v2.2.0" },
+  "github/codeql-action/upload-sarif": { "sha": "536ab0cf61cdc964bbc218ac93b5274e7c297b2c", "version": "v4.39.7" }
+}

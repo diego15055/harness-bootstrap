@@ -1,0 +1,17 @@
+[
+  {
+    "as": "Dockerfile",
+    "content": "FROM node:22-alpine\nENV API_TOKEN=abc123\nCOPY . .\nCMD [\"node\", \"server.js\"]\n",
+    "expect": 2
+  },
+  {
+    "as": "Dockerfile",
+    "content": "FROM node:22-alpine AS build\nRUN npm ci\nFROM gcr.io/distroless/nodejs22\nCOPY --from=build /app /app\nUSER nonroot\nCMD [\"server.js\"]\n",
+    "expect": 0
+  },
+  {
+    "as": "docker-compose.yml",
+    "content": "services:\n  app:\n    privileged: true\n",
+    "expect": 1
+  }
+]

@@ -1,0 +1,22 @@
+[
+  {
+    "as": "db/migrations/0007_cleanup.sql",
+    "content": "ALTER TABLE users DROP COLUMN legacy_name;\nDELETE FROM sessions;\nDROP TABLE audit_old;\n",
+    "expect": 3
+  },
+  {
+    "as": "db/migrations/0008_contract.sql",
+    "content": "-- harness-ignore destructive-sql: contract phase of ADR-0012\nALTER TABLE users DROP COLUMN legacy_name;\n",
+    "expect": "findings"
+  },
+  {
+    "as": "app/migrations/0003_auto.py",
+    "content": "operations = [\n    migrations.RemoveField(model_name='user', name='nick'),\n]\n",
+    "expect": 1
+  },
+  {
+    "as": "db/migrations/0009_expand.sql",
+    "content": "ALTER TABLE users ADD COLUMN display_name text;\nUPDATE users SET display_name = name WHERE display_name IS NULL;\nCREATE INDEX CONCURRENTLY idx ON users (email);\n",
+    "expect": 0
+  }
+]

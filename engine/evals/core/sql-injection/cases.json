@@ -1,0 +1,27 @@
+[
+  {
+    "as": "src/repo.ts",
+    "content": "const r = await db.query(`SELECT * FROM users WHERE id = ${id}`);\nawait db.query(\"SELECT * FROM t WHERE a = '\" + a + \"'\");\n",
+    "expect": 2
+  },
+  {
+    "as": "src/repo.py",
+    "content": "cur.execute(f\"SELECT * FROM users WHERE id = {uid}\")\ncur.execute(\"DELETE FROM t WHERE id = %s\" % uid)\n",
+    "expect": 2
+  },
+  {
+    "as": "src/repo.go",
+    "content": "rows, err := db.Query(fmt.Sprintf(\"SELECT * FROM t WHERE id = %d\", id))\n",
+    "expect": 1
+  },
+  {
+    "as": "src/ok.ts",
+    "content": "await db.query(\"SELECT * FROM users WHERE id = $1\", [id]);\nconst rows = await sql`SELECT * FROM users WHERE id = ${id}`;\nconst q = Prisma.sql`SELECT 1 WHERE a = ${a}`;\n",
+    "expect": 0
+  },
+  {
+    "as": "src/ok.py",
+    "content": "cur.execute(\"SELECT * FROM users WHERE id = %s\", (uid,))\n",
+    "expect": 0
+  }
+]

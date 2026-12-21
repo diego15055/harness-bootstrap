@@ -1,0 +1,22 @@
+[
+  {
+    "as": "src/run.ts",
+    "content": "const r = eval(input);\nconst f = new Function(\"a\", body);\nexec(`ls ${dir}`);\n",
+    "expect": 3
+  },
+  {
+    "as": "src/load.py",
+    "content": "import pickle, yaml, subprocess\nobj = pickle.loads(data)\ncfg = yaml.load(text)\nsubprocess.run(cmd, shell=True)\n",
+    "expect": 3
+  },
+  {
+    "as": "src/ok.ts",
+    "content": "// eval( in a comment is fine\nconst v = JSON.parse(input);\nexecFile(\"ls\", [dir]);\nconst evaluate = (x) => x;\n",
+    "expect": 0
+  },
+  {
+    "as": "src/ok.py",
+    "content": "import yaml\ncfg = yaml.safe_load(text)\ncfg2 = yaml.load(text, Loader=yaml.SafeLoader)\nsubprocess.run([\"ls\", d])\n",
+    "expect": 0
+  }
+]

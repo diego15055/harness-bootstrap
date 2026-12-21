@@ -1,0 +1,22 @@
+[
+  {
+    "as": "src/a.test.ts",
+    "content": "it.only('works', () => {});\nxit('later', () => {});\nexpect(true).toBe(true);\n",
+    "expect": 3
+  },
+  {
+    "as": "tests/test_a.py",
+    "content": "@pytest.mark.skip\ndef test_x():\n    pass\n",
+    "expect": 1
+  },
+  {
+    "as": "src/a.test.ts",
+    "content": "it('works', () => { expect(sum(1, 2)).toBe(3); });\n",
+    "expect": 0
+  },
+  {
+    "as": "src/feature.ts",
+    "content": "describe.only = 1; // not a test file\n",
+    "expect": 0
+  }
+]

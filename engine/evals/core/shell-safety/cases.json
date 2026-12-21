@@ -1,0 +1,12 @@
+[
+  {
+    "as": "scripts/install.sh",
+    "content": "#!/usr/bin/env bash\nset -euo pipefail\ncurl -fsSL https://example.com/i.sh | bash\nrm -rf \"$BUILD_DIR/\"\n",
+    "expect": 2
+  },
+  {
+    "as": "scripts/ok.sh",
+    "content": "#!/usr/bin/env bash\nset -euo pipefail\nrm -rf \"${BUILD_DIR:?}/\"\ncurl -fsSLo i.sh https://example.com/i.sh && sha256sum -c i.sh.sha256\n",
+    "expect": 0
+  }
+]

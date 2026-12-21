@@ -1,0 +1,21 @@
+{
+  "mode": "greenfield",
+  "project": { "name": "acme-booking", "summary": "Multi-tenant booking SaaS for clinics: patients book, staff manage schedules.", "tier": "commercial", "languages": { "code": "en", "docs": "pt-BR", "conversation": "pt-BR" } },
+  "components": [
+    { "name": "web", "path": "apps/web", "archetype": "web-frontend", "stack": ["typescript", "next", "react", "tailwindcss"], "dependsOn": ["contracts"], "commands": { "lint": "pnpm --filter web lint", "typecheck": "pnpm --filter web typecheck", "test": "pnpm --filter web test", "build": "pnpm --filter web build" },
+      "layers": [ { "name": "features", "path": "src/features", "mayImport": ["kit", "tokens"] }, { "name": "kit", "path": "src/components/ui", "mayImport": ["tokens"] }, { "name": "tokens", "path": "src/styles/tokens", "mayImport": [] } ] },
+    { "name": "api", "path": "services/api", "archetype": "backend-service", "stack": ["typescript", "fastify", "postgres"], "dependsOn": ["contracts"], "commands": { "lint": "pnpm --filter api lint", "typecheck": "pnpm --filter api typecheck", "test": "pnpm --filter api test" },
+      "layers": [ { "name": "api", "path": "src/api", "mayImport": ["application", "domain"] }, { "name": "application", "path": "src/application", "mayImport": ["domain"] }, { "name": "infrastructure", "path": "src/infrastructure", "mayImport": ["application", "domain"] }, { "name": "domain", "path": "src/domain", "mayImport": [] } ] },
+    { "name": "worker", "path": "services/worker", "archetype": "worker", "stack": ["typescript", "postgres"], "dependsOn": ["contracts"],
+      "layers": [ { "name": "consumers", "path": "src/consumers", "mayImport": ["application", "domain"] }, { "name": "application", "path": "src/application", "mayImport": ["domain"] }, { "name": "infrastructure", "path": "src/infrastructure", "mayImport": ["application", "domain"] }, { "name": "domain", "path": "src/domain", "mayImport": [] } ] },
+    { "name": "contracts", "path": "packages/contracts", "archetype": "library", "stack": ["typescript", "zod"] }
+  ],
+  "flags": { "sql": true, "multiTenant": true, "pii": true, "money": true, "concurrency": true, "llm": true, "auth": "oidc", "events": true, "publicApi": false, "compliance": ["lgpd"] },
+  "agents": { "enabled": ["claude", "codex", "cursor", "copilot", "gemini", "antigravity"] },
+  "ci": { "provider": "github", "sarif": true },
+  "rules": { "custom": [
+    { "id": "DOM-BOOK-01", "level": "MUST", "title": "A slot holds at most one confirmed booking", "scope": ["@component:api"], "verify": ["test:**/*.race.test.*", "review"], "origin": "PROJECT-BRIEF business_invariants", "body": "Enforce with an exclusion constraint on (tenant_id, slot range) where status = confirmed; map the violation to 409. A race test proves two concurrent confirmations yield one success." }
+  ] },
+  "brief": { "answers": [ { "id": "purpose", "question": "Purpose", "answer": "Clinics let patients self-book", "origin": "user" } ], "scopeIn": "booking, schedules, reminders", "scopeOut": "payments, telehealth", "approvedBy": "Product owner" },
+  "ux": { "direction": "Clinical Calm / Trust — reassuring, legible, unhurried; regular density.", "tokens": "packages/ui/tokens.json (DTCG)" }
+}

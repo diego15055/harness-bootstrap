@@ -1,0 +1,8 @@
+node_modules/
+.DS_Store
+*.log
+coverage/
+# local backup of the pre-1.0 draft (not part of the release)
+.draft-v0/
+# engine state if the engine is ever run from this repository
+engine/state/.cache/

@@ -1,0 +1,31 @@
+[
+  { "as": "src/a.ts", "content": "function f() {\n  debugger;\n  console.log(x);\n}\n", "expect": 2 },
+  { "as": "src/ok.ts", "content": "logger.debug({ x }, 'computed');\nconst hint = \"use console.log(x) to inspect\";\n", "expect": 0 },
+  { "as": "src/a.ts", "content": "console.log(x);\n", "options": { "prints": false }, "expect": 0 },
+  { "as": "tools/cli/src/run.ts", "content": "console.log(result);\n", "config": { "components": [{ "id": "cli", "path": "tools/cli", "archetype": "cli" }] }, "expect": 0 },
+
+  { "as": "src/a.py", "content": "import pdb; pdb.set_trace()\n", "expect": 1 },
+  { "as": "src/billing/service.py", "content": "def total(items):\n    s = sum(i.price for i in items)\n    print(s)\n    return s\n", "expect": 1 },
+  { "as": "src/billing/report.py", "content": "def render(rows):\n    \"\"\"Example:\n    >>> print(render([]))\n    \"\"\"\n    return ''\n\n\nclass Doc:\n    def print(self):\n        return self.render()\n", "expect": 0 },
+  { "as": "src/tool.py", "content": "def main():\n    return 0\n\nif __name__ == \"__main__\":\n    print(main())\n", "expect": 0 },
+  { "as": "src/tool.py", "content": "print('loaded')\n\nif __name__ == \"__main__\":\n    print('run')\n", "expect": 1 },
+
+  { "as": "internal/billing/service.go", "content": "package billing\n\nimport \"fmt\"\n\nfunc Total() int {\n\tfmt.Println(\"total\")\n\tprintln(\"x\")\n\treturn 0\n}\n", "expect": 2 },
+  { "as": "cmd/app/main.go", "content": "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"usage: app\")\n\tspew.Dump(cfg)\n}\n", "expect": 1 },
+  { "as": "internal/billing/fmt.go", "content": "package billing\n\nfunc Label() string {\n\treturn fmt.Sprintf(\"%d\", 1)\n}\n", "expect": 0 },
+
+  { "as": "src/main/java/com/acme/Billing.java", "content": "class Billing {\n  void run() {\n    System.out.println(total);\n    try { x(); } catch (Exception e) { e.printStackTrace(); }\n  }\n}\n", "expect": 2 },
+  { "as": "src/main/java/com/acme/Billing.java", "content": "class Billing {\n  private static final Logger log = LoggerFactory.getLogger(Billing.class);\n  void run() { log.info(\"total={}\", total); }\n}\n", "expect": 0 },
+  { "as": "app/src/main/kotlin/Billing.kt", "content": "class Billing {\n  fun run() {\n    println(total)\n  }\n}\n", "expect": 1 },
+
+  { "as": "src/lib.rs", "content": "pub fn total(x: &str) -> u32 {\n    let n = dbg!(x.len());\n    println!(\"n = {}\", n);\n    n as u32\n}\n", "expect": 2 },
+  { "as": "src/main.rs", "content": "fn main() {\n    println!(\"usage: app\");\n    dbg!(1);\n}\n", "expect": 1 },
+  { "as": "src/lib.rs", "content": "pub fn hint<'a>(s: &'a str) -> &'a str {\n    \"call dbg!(x) to inspect\"\n}\n", "expect": 0 },
+
+  { "as": "src/Billing/Service.cs", "content": "class Service {\n  void Run() {\n    Console.WriteLine(total);\n    Debugger.Break();\n  }\n}\n", "expect": 2 },
+  { "as": "src/Billing/Program.cs", "content": "Console.WriteLine(\"usage: app\");\n", "expect": 0 },
+  { "as": "App/Billing/View.swift", "content": "func render() {\n  print(total)\n}\n", "expect": 1 },
+  { "as": "lib/billing/view.dart", "content": "Widget build() {\n  print(total);\n  return Text('x');\n}\n", "expect": 1 },
+  { "as": "lib/billing/service.ex", "content": "def total(items) do\n  items |> IO.inspect() |> Enum.sum()\nend\n", "expect": 1 },
+  { "as": "src/lib.rs", "content": "pub fn a() -> u32 { 1 }\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {\n        println!(\"{}\", super::a());\n        dbg!(1);\n    }\n}\n", "expect": 0 }
+]

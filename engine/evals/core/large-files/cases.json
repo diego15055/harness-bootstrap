@@ -1,0 +1,18 @@
+[
+  {
+    "as": "src/big.ts",
+    "content": "const x = 1;\nconst x = 1;\nconst x = 1;\nconst x = 1;\nconst x = 1;\nconst x = 1;\nconst x = 1;\nconst x = 1;\nconst x = 1;\nconst x = 1;\nconst x = 1;\nconst x = 1;\nconst x = 1;\nconst x = 1;\nconst x = 1;\nconst x = 1;\nconst x = 1;\nconst x = 1;\nconst x = 1;\nconst x = 1;\nconst x = 1;\nconst x = 1;\nconst x = 1;\nconst x = 1;\nconst x = 1;\nconst x = 1;\nconst x = 1;\nconst x = 1;\nconst x = 1;\nconst x = 1;\n",
+    "options": {
+      "maxLines": 10
+    },
+    "expect": 1
+  },
+  {
+    "as": "src/small.ts",
+    "content": "const x = 1;\nconst x = 1;\nconst x = 1;\nconst x = 1;\nconst x = 1;\n",
+    "options": {
+      "maxLines": 10
+    },
+    "expect": 0
+  }
+]

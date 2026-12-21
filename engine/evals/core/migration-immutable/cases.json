@@ -1,0 +1,34 @@
+[
+  {
+    "project": {
+      "base": "origin/main",
+      "diff": [
+        {
+          "status": "M",
+          "file": "db/migrations/0001_init.sql"
+        },
+        {
+          "status": "A",
+          "file": "db/migrations/0002_add.sql"
+        }
+      ]
+    },
+    "expect": 1
+  },
+  {
+    "project": {
+      "base": "origin/main",
+      "diff": [
+        {
+          "status": "A",
+          "file": "db/migrations/0002_add.sql"
+        },
+        {
+          "status": "M",
+          "file": "src/app.ts"
+        }
+      ]
+    },
+    "expect": 0
+  }
+]

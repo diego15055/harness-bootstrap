@@ -1,0 +1,42 @@
+[
+  { "as": "src/a.ts", "content": "// eslint-disable-next-line no-console\nconsole.info(x);\n", "expect": 1 },
+  { "as": "src/a.ts", "content": "/* eslint-disable */\nexport const a = 1;\n", "expect": 1 },
+  { "as": "src/a.ts", "content": "// eslint-disable-next-line @typescript-eslint/no-explicit-any -- SDK callback types are wrong upstream (#412)\nexport function f(cb: any) {}\n", "expect": 0 },
+  { "as": "src/a.ts", "content": "// The SDK's generated types mark this field optional but it never is.\n// eslint-disable-next-line @typescript-eslint/no-non-null-assertion\nconst id = res.id!;\n", "expect": 0 },
+  { "as": "src/a.ts", "content": "/* eslint-disable -- vendored file kept byte-identical to upstream */\n", "expect": 1 },
+  { "as": "src/a.tsx", "content": "return (<div>{/* eslint-disable-next-line react/no-danger */}<p/></div>);\n", "expect": 1 },
+  { "as": "src/a.ts", "content": "// @ts-ignore\nconst x: number = y;\n// @ts-expect-error -- the lib's overloads miss the string form\nparse('1');\n", "expect": 1 },
+  { "as": "src/a.ts", "content": "// We never use eslint-disable or @ts-ignore here; fix the code instead.\nconst s = \"// eslint-disable-line\";\n", "expect": 0 },
+  { "as": "src/a.ts", "content": "// @ts-nocheck\n", "expect": 1 },
+  { "as": "src/a.ts", "content": "/* istanbul ignore next */\nfunction unreachable() {}\n", "expect": 1 },
+  { "as": "src/a.ts", "content": "/* istanbul ignore next */\nfunction unreachable() {}\n", "options": { "coverage": false }, "expect": 0 },
+
+  { "as": "app/a.py", "content": "x = client.get()  # type: ignore\ny = client.put()  # type: ignore[attr-defined]\nz = 1  # noqa\nw = 2  # noqa: E501\n", "expect": 4 },
+  { "as": "app/a.py", "content": "x = client.get()  # type: ignore[attr-defined]  # stub lacks get(), fixed in sdk 2.4 (#88)\nurl = LONG  # noqa: E501  # URL cannot be wrapped\n", "expect": 0 },
+  { "as": "app/a.py", "content": "subprocess.run(cmd, shell=True)  # nosec\n", "expect": 1 },
+  { "as": "app/a.py", "content": "subprocess.run(['git', 'status'])  # nosec B603 -- fixed argv, no user input\n", "expect": 0 },
+  { "as": "app/a.py", "content": "# pylint: disable=all\nimport os\n", "expect": 1 },
+  { "as": "app/a.py", "content": "if TYPE_CHECKING:  # pragma: no cover\n    from x import Y\nif retry > 3:  # pragma: no cover\n    raise Boom()\n", "expect": 1 },
+  { "as": "app/a.py", "content": "def f():\n    \"\"\"Use `# type: ignore` sparingly.\"\"\"\n    return 1\n", "expect": 0 },
+
+  { "as": "internal/a.go", "content": "package a\n\nfunc f() {\n\tdefer f.Close() //nolint\n\t_ = os.Remove(p) //nolint:errcheck\n\t_ = os.Remove(q) //nolint:errcheck // best effort cleanup of a temp file\n}\n", "expect": 2 },
+  { "as": "internal/a.go", "content": "package a\n\nfunc f() {\n\tcmd := exec.Command(bin, arg) // #nosec G204\n}\n", "expect": 1 },
+
+  { "as": "src/main/java/A.java", "content": "class A {\n  @SuppressWarnings(\"unchecked\")\n  List<String> a() { return (List<String>) o; }\n  @SuppressWarnings(\"unchecked\") // raw list comes from the legacy JNDI API\n  List<String> b() { return (List<String>) o; }\n  /** Legacy JAXB binding returns raw types. */\n  @SuppressWarnings(\"rawtypes\")\n  List c() { return null; }\n  @SuppressFBWarnings(value = \"EI_EXPOSE_REP\", justification = \"immutable view\")\n  List d() { return null; }\n}\n", "expect": 1 },
+  { "as": "src/main/java/A.java", "content": "class A {\n  String s = \"@SuppressWarnings(\\\"all\\\")\";\n  int x = 1; // NOPMD\n}\n", "expect": 1 },
+  { "as": "app/src/main/kotlin/A.kt", "content": "@file:Suppress(\"all\")\npackage a\n", "expect": 1 },
+
+  { "as": "src/lib.rs", "content": "#[allow(dead_code)]\nfn a() {}\n#[allow(dead_code, reason = \"called from the FFI layer\")]\nfn b() {}\n// Kept for the plugin ABI; removed in v3.\n#[allow(dead_code)]\nfn c() {}\n#![allow(warnings)]\n", "expect": 2 },
+  { "as": "src/Svc.cs", "content": "#pragma warning disable CS0618\nvar a = Old();\n#pragma warning disable CS0618 // Old() is the only API until SDK 9\n[SuppressMessage(\"Design\", \"CA1031\", Justification = \"Top-level boundary logs and rethrows\")]\nvoid Run() {}\n", "expect": 1 },
+  { "as": "src/a.cpp", "content": "int x = f(); // NOLINT\nint y = g(); // NOLINT(bugprone-narrowing-conversions): value is range-checked above\n", "expect": 1 },
+
+  { "as": "infra/main.tf", "content": "resource \"aws_s3_bucket\" \"site\" {\n  #checkov:skip=CKV_AWS_20\n  #checkov:skip=CKV_AWS_18:Access logs go to the central log bucket\n  # tfsec:ignore:aws-s3-enable-versioning\n}\n", "expect": 2 },
+  { "as": "scripts/deploy.sh", "content": "# shellcheck disable=SC2086\necho $FLAGS\n# shellcheck disable=SC2046 # word splitting is intended for the file list\nrm $(cat list)\n", "expect": 1 },
+  { "as": "Dockerfile", "content": "# hadolint ignore=DL3008\nRUN apt-get install -y curl\n", "expect": 1 },
+  { "as": "app/models/a.rb", "content": "# rubocop:disable Metrics/MethodLength\ndef a; end\n# rubocop:disable all\n", "expect": 2 },
+  { "as": "src/A.php", "content": "<?php\n// phpcs:ignore\n$a = 1;\n// phpcs:ignore PSR1.Files.SideEffects -- bootstrap file\n/** @phpstan-ignore-next-line */\n$b = 2;\n", "expect": 2 },
+  { "as": "Sources/A.swift", "content": "// swiftlint:disable:next force_cast\nlet a = b as! C\n", "expect": 1 },
+
+  { "as": "src/gen/api.ts", "content": "// Code generated by openapi-generator. DO NOT EDIT.\n/* eslint-disable */\n", "expect": 0 },
+  { "as": "src/a.ts", "content": "// eslint-disable-next-line no-console -- startup banner\n", "options": { "requireTicket": true }, "expect": 1 }
+]

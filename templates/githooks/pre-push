@@ -1,0 +1,4 @@
+#!/bin/sh
+# harness-bootstrap · pre-push: fast verify (check · guard · lint · typecheck) before code leaves the machine.
+command -v node >/dev/null 2>&1 || { echo "harness: node not found; skipping pre-push verify (CI still enforces it)" >&2; exit 0; }
+exec node harness/bin/harness.mjs verify --fast --bail

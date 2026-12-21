@@ -1,0 +1,209 @@
+[
+  {
+    "as": "apps/web/src/page.ts",
+    "config": {
+      "components": [
+        {
+          "name": "web",
+          "path": "apps/web",
+          "archetype": "web-frontend",
+          "dependsOn": [
+            "ui"
+          ],
+          "packageNames": [
+            "@acme/web"
+          ]
+        },
+        {
+          "name": "api",
+          "path": "services/api",
+          "archetype": "backend-service",
+          "dependsOn": [],
+          "packageNames": [
+            "@acme/api"
+          ],
+          "layers": [
+            {
+              "name": "api",
+              "path": "src/api",
+              "mayImport": [
+                "domain",
+                "db"
+              ]
+            },
+            {
+              "name": "domain",
+              "path": "src/domain",
+              "mayImport": []
+            },
+            {
+              "name": "db",
+              "path": "src/db",
+              "mayImport": [
+                "domain"
+              ]
+            }
+          ]
+        },
+        {
+          "name": "ui",
+          "path": "packages/ui",
+          "archetype": "library",
+          "dependsOn": [],
+          "packageNames": [
+            "@acme/ui"
+          ]
+        },
+        {
+          "name": "worker",
+          "path": "services/worker",
+          "archetype": "worker",
+          "dependsOn": [],
+          "packageNames": [
+            "worker"
+          ]
+        }
+      ]
+    },
+    "content": "import { db } from \"../../../services/api/src/db/client\";\nimport { call } from \"@acme/api/client\";\nimport { Button } from \"@acme/ui\";\n",
+    "expect": 2
+  },
+  {
+    "as": "services/worker/app/jobs.py",
+    "config": {
+      "components": [
+        {
+          "name": "web",
+          "path": "apps/web",
+          "archetype": "web-frontend",
+          "dependsOn": [
+            "ui"
+          ],
+          "packageNames": [
+            "@acme/web"
+          ]
+        },
+        {
+          "name": "api",
+          "path": "services/api",
+          "archetype": "backend-service",
+          "dependsOn": [],
+          "packageNames": [
+            "@acme/api"
+          ],
+          "layers": [
+            {
+              "name": "api",
+              "path": "src/api",
+              "mayImport": [
+                "domain",
+                "db"
+              ]
+            },
+            {
+              "name": "domain",
+              "path": "src/domain",
+              "mayImport": []
+            },
+            {
+              "name": "db",
+              "path": "src/db",
+              "mayImport": [
+                "domain"
+              ]
+            }
+          ]
+        },
+        {
+          "name": "ui",
+          "path": "packages/ui",
+          "archetype": "library",
+          "dependsOn": [],
+          "packageNames": [
+            "@acme/ui"
+          ]
+        },
+        {
+          "name": "worker",
+          "path": "services/worker",
+          "archetype": "worker",
+          "dependsOn": [],
+          "packageNames": [
+            "worker"
+          ]
+        }
+      ]
+    },
+    "content": "from worker.lib import x\nimport json\n",
+    "expect": 0
+  },
+  {
+    "as": "apps/web/src/ok.tsx",
+    "config": {
+      "components": [
+        {
+          "name": "web",
+          "path": "apps/web",
+          "archetype": "web-frontend",
+          "dependsOn": [
+            "ui"
+          ],
+          "packageNames": [
+            "@acme/web"
+          ]
+        },
+        {
+          "name": "api",
+          "path": "services/api",
+          "archetype": "backend-service",
+          "dependsOn": [],
+          "packageNames": [
+            "@acme/api"
+          ],
+          "layers": [
+            {
+              "name": "api",
+              "path": "src/api",
+              "mayImport": [
+                "domain",
+                "db"
+              ]
+            },
+            {
+              "name": "domain",
+              "path": "src/domain",
+              "mayImport": []
+            },
+            {
+              "name": "db",
+              "path": "src/db",
+              "mayImport": [
+                "domain"
+              ]
+            }
+          ]
+        },
+        {
+          "name": "ui",
+          "path": "packages/ui",
+          "archetype": "library",
+          "dependsOn": [],
+          "packageNames": [
+            "@acme/ui"
+          ]
+        },
+        {
+          "name": "worker",
+          "path": "services/worker",
+          "archetype": "worker",
+          "dependsOn": [],
+          "packageNames": [
+            "worker"
+          ]
+        }
+      ]
+    },
+    "content": "import { Button } from \"@acme/ui\";\nimport React from \"react\";\nimport { a } from \"./a\";\n",
+    "expect": 0
+  }
+]
