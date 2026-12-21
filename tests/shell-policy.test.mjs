@@ -350,6 +350,15 @@ test("read globs outside the project are walked from their own directory", () =>
   assert.equal(decideReadGlobs(P.ctx, P.pol, ["src/*.ts"], P.root).decision, "allow");
 });
 
+test("work per command line is bounded: long chains of readings are asked, quickly", () => {
+  const chain = `${" nice -Xn".repeat(40)} cat src/a.ts`;
+  const t0 = Date.now();
+  const r = decide(chain);
+  assert.ok(Date.now() - t0 < 5000, `took ${Date.now() - t0} ms`);
+  assert.equal(r.decision, "ask");
+  assert.equal(decide(`${" nice -Xn".repeat(40)} cat .env`).decision, "deny");
+});
+
 test("reasons name the file a computed path may reach", () => {
   const r = decide("cat $(echo .env)");
   assert.match(r.hits.map((h) => h.reason).join(" "), /may resolve to \.env/);

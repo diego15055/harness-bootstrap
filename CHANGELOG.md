@@ -54,6 +54,9 @@ projects is `engine/VERSION`; `scaffold --upgrade` reads this file to tell users
 - Fourth review, fixed: an unmodeled program given a variable whose value is unknown is asked (command
   output such as `kill $(lsof -t …)` is still not followed); a flag cluster whose last letter takes
   the next word (`sudo -Xu x cmd`) is also judged as if that word were the command.
+- Fifth review, fixed: those extra readings could multiply (a chain of `nice -Xn` took seconds per
+  link pair). Each simple command is now held to the nesting depth, and a command line to 1,000
+  judged segments; beyond either it is asked.
 - Programs the policy does not model are asked when given a read- or write-denied file
   (`mytool .env`, `node x.js .env`, `docker run --env-file .env`).
 - `git diff`, `log`, `blame`, `grep`, `add`, `stash` and `hash-object` read the paths they are given

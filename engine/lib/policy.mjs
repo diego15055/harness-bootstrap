@@ -303,6 +303,8 @@ const LEADING_KEYWORD = /^(?:!|\{|\}|do|done|then|else|elif|if|fi|while|until|co
 const PROBE = "__harness_probe__";
 const WALK_LIMIT = 200000;
 const MAX_ARGV = 32;
+// segments judged per command line, readings and expansions included: beyond it, ask
+const MAX_WORK = 1000;
 
 /** Words and operators of a command line (quotes removed). */
 export function tokenize(cmd) {
@@ -344,6 +346,7 @@ export function decideCommand(ctx, policy, command, cwd = ctx.root, depth = 0) {
     dotglob: /\bdotglob\b|glob_?dots|GLOBIGNORE/i.test(text),
     walkCache: new Map(),
     misc: new Map(),
+    work: { segments: 0 }, // shared by the shallow copies made for cd-local bases
   };
   judgeScript(st, text, depth);
   return finish(st.hits);
@@ -416,6 +419,14 @@ function setVar(st, name, pats) {
 }
 
 function judgeSegment(st, seg, depth, piped = null) {
+  if (depth > MAX_DEPTH) {
+    st.hits.push({ decision: "ask", id: "shell:nesting", reason: "Commands nested this deeply cannot be checked. Run the inner command directly." });
+    return;
+  }
+  if (st.work && ++st.work.segments > MAX_WORK) {
+    st.hits.push({ decision: "ask", id: "shell:too-complex", reason: "This command line has too many possible readings to check. Split it into simpler commands." });
+    return;
+  }
   const a = analyze(seg);
   if (a.xargs && piped) a.xargsInput = pipeInput(piped);
   for (const [name, pat] of a.assigns) setVar(st, name, [pat]);
