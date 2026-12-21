@@ -218,6 +218,50 @@ const CASES = {
     ["allow", "git apply <<'P'\ndiff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-x\n+y\nP"],
     ["ask", "git apply /nonexistent/x.patch"],
   ],
+  "second review: words that move arguments or pick the program": [
+    ["deny", "cat $\".env\""],
+    ["deny", "{cat,.env}"],
+    ["deny", "/bin/ca? .env"],
+    ["deny", "grep {KEY,.env}"],
+    ["deny", "X=\"KEY .env\"; grep $X"],
+    ["deny", "X=\"-rf harness\"; rm $X"],
+    ["deny", "cat ${NOT_SET_FOR_TEST:-.env}"],
+    ["ask", "cat ${NOT_SET_FOR_TEST:-src/a.ts}"],
+    ["allow", "cp src/a.ts{,.bak}"],
+    ["allow", "mkdir -p src/{x,y}"],
+  ],
+  "second review: files read by options and arguments": [
+    ["deny", "xargs -a .env echo"],
+    ["deny", "xargs --arg-file=.env echo"],
+    ["deny", "dotenv -e .env -- npm test"],
+    ["deny", "uv run --env-file .env pytest"],
+    ["deny", "node --env-file=.env src/a.ts"],
+    ["deny", "python3 -c 'import sys; print(open(sys.argv[1]).read())' .env"],
+    ["deny", "node -e \"console.log(require('fs').readFileSync(process.argv[1], 'utf8'))\" .env"],
+    ["deny", "python3 -c 'import sys; print(open(sys.argv[1].split(\"=\")[1]).read())' --file=.env"],
+    ["deny", "node -e 'console.log(1)' -- .env"],
+    ["ask", "date -f .env"],
+    ["ask", "man ./.env"],
+    ["ask", "pgrep -F .env"],
+    ["deny", "sh -c 'cat \"$1\"' _ .env"],
+    ["deny", "sh -c 'cat ${1:-.env}' _"],
+    ["deny", "sh -c 'set -- .env; cat \"$1\"'"],
+    ["deny", "git add -f .env"],
+    ["deny", "git diff --no-ext-diff -- .env"],
+    ["deny", "git grep KEY -- .env"],
+    ["deny", "git commit --no-veri -m x"],
+    ["deny", "git push --mirr origin"],
+    ["ask", "mytool .env"],
+    ["ask", "node scripts/x.js .env"],
+    ["ask", "docker run --env-file .env alpine env"],
+    ["ask", "bash scripts/x.sh harness/policy/paths.json"],
+    ["allow", "[ -f .env ] && echo yes"],
+    ["allow", "test -e .env && echo .env"],
+    ["allow", "python3 -c \"import sys; print(sys.argv[1])\" hello"],
+    ["allow", "sh -c 'echo \"$1\"' _ hi"],
+    ["allow", "git grep -n process.env"],
+    ["allow", "node harness/bin/harness.mjs policy --path harness/policy/paths.json"],
+  ],
   "everyday commands stay allowed": [
     ["allow", "npm run build && npm run lint"],
     ["allow", "npx vitest run src/a.test.ts"],
@@ -254,6 +298,34 @@ test("git shown paths are the repo's (git show HEAD:.env reads the secret)", () 
   assert.equal(decide("git checkout -- .").decision, "ask");
 });
 
+test("dependency and build directories are checked too", () => {
+  const root = tmpDir("hb-pol-heavy-");
+  gitInit(root);
+  write(root, { "src/a.ts": "x\n", "build/.env": "A=1\n", "node_modules/pkg/key.pem": "k\n", ".gitignore": "node_modules\nbuild\n" });
+  const p = { root, ctx: memCtx({}, root) };
+  p.pol = loadPolicy(p.ctx);
+  assert.equal(decide("grep -r KEY .", p).decision, "deny");
+  assert.equal(decide("grep -r --exclude-dir=node_modules --exclude-dir=build KEY .", p).decision, "allow");
+  assert.equal(decide("rm -rf build", p).decision, "deny");
+  assert.equal(decide("rm -rf node_modules", p).decision, "allow");
+  assert.equal(decide("cat $(cat list.txt)", p).decision, "ask");
+  assert.equal(decide("rg KEY", p).decision, "allow"); // git-ignored: ripgrep does not read them
+});
+
+test("read globs outside the project are walked from their own directory", () => {
+  const home = tmpDir("hb-home-");
+  write(home, { ".ssh/id_rsa": "k\n", ".ssh/known_hosts": "h\n" });
+  const saved = process.env.HOME;
+  process.env.HOME = home;
+  try {
+    assert.equal(decideReadGlobs(P.ctx, P.pol, ["~/.ssh/id*"], P.root).decision, "deny");
+    assert.equal(decideReadGlobs(P.ctx, P.pol, [`${home}/.ssh/*`], P.root).decision, "deny");
+  } finally {
+    process.env.HOME = saved;
+  }
+  assert.equal(decideReadGlobs(P.ctx, P.pol, ["src/*.ts"], P.root).decision, "allow");
+});
+
 test("reasons name the file a computed path may reach", () => {
   const r = decide("cat $(echo .env)");
   assert.match(r.hits.map((h) => h.reason).join(" "), /may resolve to \.env/);
@@ -285,6 +357,13 @@ test("read tools given globs read every match", () => {
 test("inline code mentions: literals, joins and bare paths", () => {
   const m = scriptMentions("open(os.path.join('harness', 'policy', 'paths.json')); x = 'a' + 'b'; f('.env')");
   for (const want of ["harness/policy/paths.json", ".env"]) assert.ok(m.includes(want), `${want} in ${m.join(" | ")}`);
+});
+
+test("lexer: $\"…\" is a quoted string; positional and default forms are variables", () => {
+  const toks = lex('cat $".env" "$1" ${2} ${X:-a}');
+  assert.deepEqual(toks.slice(0, 2).map((t) => t.pat), ["cat", ".env"]);
+  assert.deepEqual(toks.slice(2, 4).map((t) => literal(t.pat)), ["$1", "$2"]);
+  assert.equal(literal(toks[4].pat), "$X");
 });
 
 test("lexer: operators, fds, heredocs, ANSI-C and extglob", () => {

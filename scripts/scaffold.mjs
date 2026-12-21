@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { readText, readJson, exists, isDir, sha256, today, isGitRepo, git, estimateTokens } from "../engine/lib/util.mjs";
 import { TIERS, ARCHETYPES, BUILTIN_ALIASES, evalWhen, factsFromConfig, tierRank } from "../engine/lib/config.mjs";
 import { parseRules, validateRules, ID_RE, LEVELS } from "../engine/lib/rules.mjs";
-import { defaultPathPolicy, defaultCommandPolicy } from "../engine/lib/policy.mjs";
+import { defaultPathPolicy, defaultCommandPolicy, upgradeCommandPolicy } from "../engine/lib/policy.mjs";
 import { AGENT_IDS } from "../engine/lib/agents.mjs";
 import { upsertBlock } from "../engine/lib/sync.mjs";
 
@@ -459,7 +459,7 @@ export function install(root, rawPlan, opts = {}) {
   const w = new Writer(root, Boolean(opts.dryRun));
   const harnessDir = path.join(root, "harness");
   const installed = exists(path.join(harnessDir, "VERSION")) || exists(path.join(harnessDir, "config.json"));
-  if (installed) return { ok: false, errors: ["A harness is already installed here: use --upgrade (engine files only) or edit harness/config.json."] };
+  if (installed) return { ok: false, errors: ["A harness is already installed here: use --upgrade (engine files and unedited default rules) or edit harness/config.json."] };
   const extraExcludes = [];
   if (isDir(harnessDir) && fs.readdirSync(harnessDir).some((f) => f !== ".legacy" && f !== ".DS_Store")) {
     if (!opts.migrateLegacy) return { ok: false, errors: ["harness/ exists without VERSION/config.json (hand-made or legacy harness). Re-run with --migrate-legacy to move its contents to harness/.legacy/<date>/ (nothing is deleted) and port its guards afterwards."] };
@@ -651,7 +651,15 @@ export function upgrade(root, opts = {}) {
   }
   state.version = VERSION;
   w.file("harness/.packs.json", JSON.stringify(state, null, 2) + "\n", { policy: "managed" });
-  const result = { ok: true, dryRun: w.dry, root, from, to: VERSION, rules: report, ops: w.ops, post: {} };
+  // default command rules: replace the ones the project never edited, add new ones
+  const cmdRel = cfg.policy?.commands || "harness/policy/commands.json";
+  const installedCmds = readJson(path.join(root, cmdRel), null);
+  let commands = null;
+  if (installedCmds) {
+    commands = upgradeCommandPolicy(installedCmds, cfg.project?.tier || "commercial");
+    if (commands.updated.length || commands.added.length) w.file(cmdRel, JSON.stringify(commands.policy, null, 2) + "\n", { policy: "force" });
+  }
+  const result = { ok: true, dryRun: w.dry, root, from, to: VERSION, rules: report, commands, ops: w.ops, post: {} };
   if (w.dry) return result;
   result.post.sync = cli(root, ["sync"]);
   result.post.check = cli(root, ["check"]);
@@ -685,6 +693,8 @@ function printResult(res) {
   } else if (res.rules) {
     const r = res.rules;
     console.log(`pack rules: ${r.updated.length} updated · ${r.kept.length} kept (edited by project) · ${r.added.length} added · ${r.available.length} new available${r.available.length ? ` (${r.available.slice(0, 12).join(", ")}${r.available.length > 12 ? "…" : ""} — re-run with --add-new-rules)` : ""}`);
+    const c = res.commands;
+    if (c) console.log(`command rules: ${c.updated.length} updated${c.updated.length ? ` (${c.updated.join(", ")})` : ""} · ${c.added.length} added${c.added.length ? ` (${c.added.join(", ")})` : ""} · ${c.kept.length} kept (edited by project)${c.kept.length ? ` (${c.kept.join(", ")})` : ""}`);
   }
   for (const o of res.ops.filter((x) => ["kept", "remove", "move", "config"].includes(x.op))) console.log(`  ${o.op.padEnd(7)} ${o.path} ${o.note ? `— ${o.note}` : ""}`);
   for (const o of res.ops.filter((x) => x.op === "note")) console.log(`  note    ${o.note}`);

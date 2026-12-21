@@ -39,7 +39,9 @@ conform to this document. Load it when generating, extending or debugging a harn
 ```
 
 "Managed" files belong to the engine: `scaffold --upgrade` replaces them. Everything else belongs
-to the project and is never overwritten.
+to the project and is never overwritten, with one exception: default command rules in
+`commands.json` that still carry a pattern an earlier version shipped are refreshed (edited rules
+are kept and reported).
 
 ---
 
@@ -242,7 +244,8 @@ commands, `deny` wins.
 
 Besides the rules, every path a command reads or writes is judged with `paths.json`: redirections,
 the files each tool touches, the contents of directories handled recursively (`rm -r`, `mv`,
-`cp -r`, `tar c`, `grep -r`), and paths named in inline code. Paths are resolved against each
+`cp -r`, `tar c`, `grep -r`), paths named in inline code or given to it as arguments, and files
+given to programs whose effects are not modeled (asked). Paths are resolved against each
 directory the command may have moved to (`cd`, `pushd`, `env -C`, `git -C`). A path that is only
 known at run time (`$(…)`, unset variables, `xargs` input) is asked when it may reach a protected
 file. See `references/agent-adapters.md` §4 for the model and its limits.

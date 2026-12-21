@@ -85,9 +85,15 @@ export function lex(src) {
     if (n === "{") {
       const close = matchBrace(s, j + 2);
       const expr = s.slice(j + 2, close);
-      const name = /^[A-Za-z_][A-Za-z0-9_]*/.exec(expr)?.[0];
+      const name = /^(?:[A-Za-z_][A-Za-z0-9_]*|\d+|[@*])/.exec(expr)?.[0];
+      const op = name ? /^(:?[-=?+])([\s\S]*)$/.exec(expr.slice(name.length)) : null;
       w.v += s.slice(j, close + 1);
-      w.pat += name && (expr === name || /^:?[-=?+]/.test(expr.slice(name.length))) ? VAR + name + VEND : UNKNOWN;
+      if (name && (expr === name || op?.[1].endsWith("?"))) w.pat += VAR + name + VEND;
+      else if (op) {
+        // ${X:-word} / ${X=word}: the value or the word; ${X:+word}: the word or nothing
+        const word = lex(op[2]).filter((t) => t.t === "w").map((t) => t.pat).join(" ");
+        w.pat += VAR + `${name}|${op[1].endsWith("+") ? "+" : "-"}${alternateId(word)}` + VEND;
+      } else w.pat += UNKNOWN;
       w.dyn = true;
       subs.push(...lex(expr.slice(name?.length || 0)).subs);
       return close + 1;
@@ -99,7 +105,13 @@ export function lex(src) {
       w.dyn = true;
       return j + 1 + name.length;
     }
-    if (n && /[0-9@*#?$!-]/.test(n)) {
+    if (n && /[0-9@*]/.test(n)) {
+      w.v += "$" + n;
+      w.pat += VAR + n + VEND;
+      w.dyn = true;
+      return j + 2;
+    }
+    if (n && /[#?$!-]/.test(n)) {
       w.v += "$" + n;
       w.pat += UNKNOWN;
       w.dyn = true;
@@ -206,6 +218,11 @@ export function lex(src) {
     }
     if (ch === '"') {
       i = readDouble(i + 1);
+      continue;
+    }
+    if (ch === "$" && s[i + 1] === '"') {
+      // $"…": a locale-translated string, i.e. a double-quoted one
+      i = readDouble(i + 2);
       continue;
     }
     if (ch === "$" || ch === "`") {
@@ -365,13 +382,13 @@ const PREFIX = {
   flock: { opts: ["-w", "-E", "--timeout", "--conflict-exit-code"], positional: 1 },
   chrt: { positional: 1 },
   taskset: { positional: 1 },
-  xargs: { opts: ["-I", "-n", "-P", "-L", "-d", "-a", "-E", "-s", "--max-args", "--max-procs", "--delimiter", "--arg-file", "--max-lines", "--eof", "--max-chars"], xargs: true },
+  xargs: { opts: ["-I", "-n", "-P", "-L", "-d", "-a", "-E", "-s", "--max-args", "--max-procs", "--delimiter", "--arg-file", "--max-lines", "--eof", "--max-chars"], reads: ["-a", "--arg-file"], xargs: true },
   busybox: {},
   // package runners execute the command that follows
   npx: { opts: ["-p", "--package", "--prefix", "-w", "--workspace"] },
   bunx: { opts: ["-p", "--package"] },
   pnpx: {},
-  uvx: { opts: ["--from", "--with", "-p", "--python", "--index", "--index-url"] },
+  uvx: { opts: ["--from", "--with", "-p", "--python", "--index", "--index-url", "--env-file"], reads: ["--env-file"] },
   "pipx-run": {},
 };
 
@@ -381,7 +398,7 @@ const RUNNERS = {
   yarn: { sub: ["exec", "dlx", "run"], opts: ["-p", "--package", "--cwd"] },
   npm: { sub: ["exec", "x"], opts: ["-p", "--package", "-w", "--workspace", "--prefix"] },
   bun: { sub: ["x", "exec"], opts: ["--cwd"] },
-  uv: { sub: ["run", "tool"], opts: ["--with", "--from", "-p", "--python", "--project", "--directory", "--package", "--index", "--env-file"], subsub: { tool: ["run"] } },
+  uv: { sub: ["run", "tool"], opts: ["--with", "--from", "-p", "--python", "--project", "--directory", "--package", "--index", "--env-file"], reads: ["--env-file"], subsub: { tool: ["run"] } },
   poetry: { sub: ["run"], opts: ["-C", "--directory", "-P", "--project"] },
   pdm: { sub: ["run"], opts: ["-p", "--project"] },
   hatch: { sub: ["run"], opts: ["-e", "--env"] },
@@ -393,7 +410,7 @@ const RUNNERS = {
   mise: { sub: ["exec", "x"], opts: [] },
   asdf: { sub: ["exec"], opts: [] },
   direnv: { sub: ["exec"], opts: [], positional: 1 },
-  dotenv: { sub: [], opts: ["-e", "-v"], dashdash: true },
+  dotenv: { sub: [], opts: ["-e", "-v", "-c"], reads: ["-e"], dashdash: true },
 };
 
 /**
@@ -402,7 +419,7 @@ const RUNNERS = {
  */
 export function analyze(seg) {
   const w = [...seg.words];
-  const out = { assigns: [], chdir: [], xargs: false, split: [], prefixes: [] };
+  const out = { assigns: [], chdir: [], reads: [], xargs: false, split: [], prefixes: [] };
   while (w.length) {
     const head = w[0];
     const v = head.v;
@@ -445,6 +462,7 @@ export function analyze(seg) {
         else if (p.opts?.includes(name)) val = w.shift();
         else if (p.xargs && /^-I./.test(name)) val = { v: name.slice(2), pat: name.slice(2) };
         if (val && p.chdir?.includes(name)) out.chdir.push(val);
+        if (val && p.reads?.includes(name)) out.reads.push(val);
         if (val && p.split?.includes(name)) out.split.push(val.v);
         if (p.xargs && (name === "-I" || name.startsWith("-I"))) out.xargsRepl = val?.v || "{}";
         if (p.xargs && (name === "-i" || name === "--replace")) out.xargsRepl = val?.v || "{}";
@@ -568,6 +586,13 @@ const DEFAULT_IFS = " \t\n";
  * variables, `read` targets seen earlier in the command). Unknown variables become UNKNOWN.
  * Substituted text may glob when unquoted, so its glob characters become markers.
  */
+const ALTERNATES = [];
+const alternateIds = new Map();
+function alternateId(word) {
+  if (!alternateIds.has(word)) alternateIds.set(word, ALTERNATES.push(word) - 1);
+  return alternateIds.get(word);
+}
+
 export function substitute(pat, env, { cwd, root, depth = 0 } = {}) {
   let alts = [""];
   const re = new RegExp(`${VAR}([^${VEND}]*)${VEND}`, "g");
@@ -581,7 +606,8 @@ export function substitute(pat, env, { cwd, root, depth = 0 } = {}) {
   while ((m = re.exec(pat))) {
     append([pat.slice(last, m.index)]);
     last = m.index + m[0].length;
-    const name = m[1];
+    const bar = m[1].indexOf("|");
+    const name = bar === -1 ? m[1] : m[1].slice(0, bar);
     let vals;
     if (env?.has(name)) vals = depth < 3 ? env.get(name).flatMap((v) => substitute(v, env, { cwd, root, depth: depth + 1 })) : [UNKNOWN];
     else if (name === "HOME") vals = [os.homedir()];
@@ -591,6 +617,11 @@ export function substitute(pat, env, { cwd, root, depth = 0 } = {}) {
     else if (name === "__TMP__") vals = [os.tmpdir()];
     else if (name !== "OLDPWD" && !name.startsWith("__HARNESS") && typeof process.env[name] === "string") vals = [process.env[name]];
     else vals = [UNKNOWN];
+    if (bar !== -1) {
+      const word = ALTERNATES[Number(m[1].slice(bar + 2))];
+      const alt = word == null || depth >= 3 ? [UNKNOWN] : substitute(word, env, { cwd, root, depth: depth + 1 });
+      vals = m[1][bar + 1] === "+" ? [...alt, ""] : [...vals, ...alt];
+    }
     append(vals.map(globbable));
   }
   append([pat.slice(last)]);
@@ -634,7 +665,7 @@ function restore(p) {
 
 /** A pattern as the literal text the shell would pass when nothing matches (markers shown as typed). */
 export function literal(p) {
-  return restore(p).replaceAll(STAR, "*").replaceAll(QMARK, "?").replaceAll(LB, "[").replaceAll(RB, "]").replaceAll(UNKNOWN, "*").replace(new RegExp(`${VAR}([^${VEND}]*)${VEND}`, "g"), "$$$1");
+  return restore(p).replaceAll(STAR, "*").replaceAll(QMARK, "?").replaceAll(LB, "[").replaceAll(RB, "]").replaceAll(UNKNOWN, "*").replace(new RegExp(`${VAR}([^${VEND}|]*)[^${VEND}]*${VEND}`, "g"), "$$$1");
 }
 
 export const isPattern = (p) => ANY_MARK.test(p);
@@ -756,11 +787,13 @@ const HEAVY_DIRS = new Set(["node_modules", ".git", "dist", "build", ".next", "t
  * dependency/build directories are listed but not entered). `truncated` is set on the result.
  */
 export function walkTree(dir, { limit = 20000, cache, all = false } = {}) {
+  // all: descend dependency/build directories too (only .git is listed, not entered)
   const key = `${dir}|${all}`;
   if (cache?.has(key)) return cache.get(key);
   const out = [];
   const dirs = new Set();
   const links = new Set();
+  const skipped = [];
   const stack = [dir];
   while (stack.length && out.length < limit) {
     const d = stack.pop();
@@ -775,13 +808,15 @@ export function walkTree(dir, { limit = 20000, cache, all = false } = {}) {
       out.push(p);
       if (e.isDirectory()) {
         dirs.add(p);
-        if (all || !HEAVY_DIRS.has(e.name)) stack.push(p);
+        if (all ? e.name !== ".git" : !HEAVY_DIRS.has(e.name)) stack.push(p);
+        else skipped.push(p);
       } else if (e.isSymbolicLink()) links.add(p);
       if (out.length >= limit) break;
     }
   }
   out.dirs = dirs;
   out.links = links;
+  out.skipped = skipped;
   out.truncated = stack.length > 0 || out.length >= limit;
   cache?.set(key, out);
   return out;

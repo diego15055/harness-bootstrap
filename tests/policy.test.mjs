@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decideCommand, decidePath, loadPolicy, unwrapShell, tokenize } from "../engine/lib/policy.mjs";
+import { decideCommand, decidePath, defaultCommandPolicy, loadPolicy, unwrapShell, tokenize, upgradeCommandPolicy } from "../engine/lib/policy.mjs";
 import { memCtx } from "./helpers.mjs";
 
 const ctx = memCtx();
@@ -64,4 +64,19 @@ test("critical tier denies CI edits and asks for migrations", () => {
   const p = loadPolicy(c);
   assert.equal(decidePath(c, p, ".github/workflows/ci.yml", "write", "/repo").decision, "deny");
   assert.equal(decidePath(c, p, "services/api/migrations/0001.sql", "write", "/repo").decision, "ask");
+});
+
+test("upgrade: shipped command rules are refreshed, edited ones kept, new ones added", () => {
+  const cur = defaultCommandPolicy("commercial");
+  const old = JSON.parse(JSON.stringify(cur));
+  const noVerify = old.deny.find((r) => r.id === "git-no-verify");
+  noVerify.pattern = "\\bgit\\s+(?:commit|push|merge|rebase|am|cherry-pick|revert)\\b[^;&|]*\\s--no-verify\\b|\\bgit\\s+commit\\b[^;&|\"']*\\s-[a-zA-Z]*n[a-zA-Z]*(?:\\s|$)";
+  old.deny.find((r) => r.id === "chmod-world").pattern = "\\bchmod\\s+777\\b"; // the project's own
+  old.ask = old.ask.filter((r) => r.id !== "git-alias");
+  const res = upgradeCommandPolicy(old, "commercial");
+  assert.deepEqual(res.updated, ["git-no-verify"]);
+  assert.deepEqual(res.kept, ["chmod-world"]);
+  assert.deepEqual(res.added, ["git-alias"]);
+  assert.equal(res.policy.deny.find((r) => r.id === "git-no-verify").pattern, cur.deny.find((r) => r.id === "git-no-verify").pattern);
+  assert.deepEqual(upgradeCommandPolicy(res.policy, "commercial").updated, []);
 });

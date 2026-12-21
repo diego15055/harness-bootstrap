@@ -31,6 +31,25 @@ projects is `engine/VERSION`; `scaffold --upgrade` reads this file to tell users
   New ask rule `git-alias`.
 - Search tools: the root, the filter and the files the search reaches are judged, in every agent
   dialect; read tools given globs are judged by every match.
+- Second review, fixed:
+  - `$"…"` strings were read as a literal `$` followed by the text;
+  - wrapper options that read a file were ignored (`xargs -a`, `uv run --env-file`, `dotenv -e`,
+    `node --env-file`);
+  - expansions that add words were judged one argument per word, so `{cat,.env}`, `/bin/ca? .env`,
+    `grep {KEY,.env}` and `X="KEY .env"; grep $X` read the file; the command is now judged as the
+    argument list the shell builds;
+  - arguments after inline code (`python3 -c '…sys.argv[1]…' .env`) were not judged; `sh -c`
+    arguments now bind `$0`, `$1`… (`set --` too), and `${X:-word}` resolves to either value;
+  - recursive operations skipped dependency and build directories and stopped silently at 20,000
+    entries; they now walk everything but `.git` (checked by name) and ask above 200,000 entries;
+  - read globs outside the working directory (`~/.ssh/id*`) were matched against the project only.
+- Programs the policy does not model are asked when given a read- or write-denied file
+  (`mytool .env`, `node x.js .env`, `docker run --env-file .env`).
+- `git diff`, `log`, `blame`, `grep`, `add`, `stash` and `hash-object` read the paths they are given
+  (`git add -f .env` is denied). `git-no-verify` and `git-force-push` match the abbreviations git
+  accepts (`--no-veri`, `--mirr`).
+- `scaffold --upgrade` refreshes default command rules the project never edited and adds new
+  ones; edited rules are kept and listed.
 
 ## [1.0.0] — 2026-12-20
 

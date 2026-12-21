@@ -90,6 +90,10 @@ export const COMMANDS = {
   "move-item": { args: "move", ci: true, v: ["-filter", "-include", "-exclude"], r: ["-path", "-literalpath"], t: ["-destination"] }, mi: { alias: "move-item" }, move: { alias: "move-item" },
   "rename-item": { args: "move", ci: true, v: [], r: ["-path", "-literalpath"], w: ["-newname"] }, rni: { alias: "rename-item" }, ren: { alias: "rename-item" },
 };
+// Builtins and utilities that never open their operands (they print or test a name at most).
+// Anything not in this table is an unknown program: protected files it is given are asked.
+// Not here on purpose: date (-f), man (./page), tldr (--render), hostname/pkill/pgrep (-F).
+for (const n of ["echo", "printf", "which", "whereis", "type", "realpath", "readlink", "dirname", "basename", "unset", "pwd", "sleep", "kill", "true", "false", ":", "exit", "return", "hash", "trap", "wait", "umask", "ulimit", "test", "[", "[[", "seq", "yes", "id", "whoami", "uname", "nproc", "jobs", "fg", "bg", "disown", "popd", "dirs", "shopt", "unalias", "let", "getopts", "help", "ps", "lsof"]) COMMANDS[n] ??= { args: "none" };
 
 // Formatters/fixers rewrite the files they are given when one of these flags (or subcommands) is present.
 const FIXERS = {
@@ -246,25 +250,31 @@ export function fileEffects(a, seg = { redirs: [] }) {
     // `-c` is a flag: the first operand is the script (bash -lc 'x', sh -ec 'x', zsh -c 'x')
     let c = false;
     let stdinScript = false;
-    let first = null;
+    let at = args.length;
     for (let i = 0; i < args.length; i++) {
       const v = args[i].v;
       if (["-o", "+o", "-O", "+O"].includes(v)) i++;
       else if (v === "--rcfile" || v === "--init-file") R(args[++i]);
       else if (v === "--") {
-        first = args[i + 1] ?? null;
+        at = i + 1;
         break;
       } else if (/^[-+][a-zA-Z]+$/.test(v) || /^--[\w-]+$/.test(v)) {
         if (/^-[a-zA-Z]*c/.test(v) || v === "--command") c = true;
         if (/^-[a-zA-Z]*s/.test(v)) stdinScript = true;
       } else {
-        first = args[i];
+        at = i;
         break;
       }
     }
-    if (c && first) fx.nested.push(first);
-    else if (first && !stdinScript) R(first);
-    for (const body of stdin) fx.nested.push({ v: body, pat: body });
+    const ops = args.slice(at);
+    // sh -c 'script' $0 $1 …   ·   sh -s $1 $2 … <<< 'script'
+    if (c && ops[0]) fx.nested.push({ ...ops[0], positional: ops.slice(1) });
+    else if (ops[0] && !stdinScript) {
+      R(ops[0]);
+      fx.operands = ops.slice(1);
+      fx.operandsOf = ops[0];
+    }
+    for (const body of stdin) fx.nested.push({ v: body, pat: body, positional: [{ v: cmd, pat: cmd }, ...(stdinScript ? ops : [])] });
     return fx;
   }
   if (cmd === "eval") {
@@ -300,9 +310,17 @@ export function fileEffects(a, seg = { redirs: [] }) {
   if (interp) {
     const roles = new Map(interp.code.map((n) => [n, { role: "code", arity: 1 }]));
     if (interp.name === "perl") roles.set("-i", { role: "inplace", arity: 0 });
+    // node/bun/deno load these into the environment of the code they run
+    for (const n of ["--env-file", "--env-file-if-exists", "-r", "--require", "--import", "--loader", "--experimental-loader", "--preload"]) if (interp.lang === "js") roles.set(n, { role: "read", arity: 1 });
     const s = scanArgs(args, { roles, ci: interp.ci, noAttach: true });
     let codes = s.opts.filter((o) => o.role === "code").map((o) => ({ ...o.vals[0], encoded: /^-(?:encodedcommand|enc|e|ec)$/i.test(o.name) && interp.ci }));
     if (interp.sub && s.plain[0]?.v === "eval") codes = s.plain.slice(1, 2);
+    // every word after the code is the code's argv (python -c CODE --file=.env), options included
+    const codeAt = Math.max(-1, ...codes.map((c) => {
+      const k = args.indexOf(c);
+      return k !== -1 ? k : args.findIndex((t) => t.v.startsWith("-") && c?.v && t.v.endsWith(c.v));
+    }), ...s.opts.filter((o) => o.role === "code").map((o) => args.indexOf(o.vals[0])));
+    const codeArgs = codeAt === -1 ? [] : args.slice(codeAt + 1);
     for (const c of codes) {
       if (!c) continue;
       let text = c.v;
@@ -313,14 +331,20 @@ export function fileEffects(a, seg = { redirs: [] }) {
           /* keep as is */
         }
       }
-      fx.scripts.push({ lang: interp.lang, text, dyn: c.dyn, shell: interp.shell });
+      // arguments after the code reach it as sys.argv / process.argv / @ARGV
+      fx.scripts.push({ lang: interp.lang, text, dyn: c.dyn, shell: interp.shell, args: codeArgs });
     }
+    for (const o of s.opts) if (o.role === "read" && o.vals[0]) R(o.vals[0]);
     for (const body of stdin) fx.scripts.push({ lang: interp.lang, text: body, shell: interp.shell });
     if (interp.name === "perl" && (s.opts.some((o) => o.role === "inplace") || [...s.flags].some((f) => /^-[a-zA-Z]*i/.test(f)))) {
       for (const t of s.plain) W(t);
     }
     // a script file is read (python .env reads it); later arguments belong to the script
-    if (!codes.length && s.plain[0] && !interp.sub) R(s.plain[0]);
+    if (!codes.length && s.plain[0] && !interp.sub) {
+      R(s.plain[0]);
+      fx.operands = s.plain.slice(1);
+      fx.operandsOf = s.plain[0];
+    }
     return fx;
   }
 
@@ -365,7 +389,10 @@ export function fileEffects(a, seg = { redirs: [] }) {
   }
 
   const spec = specOf(cmd);
-  if (!spec) return fx;
+  if (!spec) {
+    fx.operands = args;
+    return fx;
+  }
   const s = scanArgs(args, spec);
   for (const o of s.opts) {
     const last = o.vals[o.vals.length - 1];
@@ -653,6 +680,7 @@ function gitEffects(args, fx, stdin) {
   }
   const dd = rest.findIndex((t) => t.v === "--");
   const afterDD = dd === -1 ? [] : rest.slice(dd + 1);
+  const words = rest.filter((t) => t.dyn || !t.v.startsWith("-"));
   switch (sub) {
     case "checkout":
     case "restore":
@@ -670,8 +698,31 @@ function gitEffects(args, fx, stdin) {
       }
       break;
     case "diff":
-      if (s.flags.has("--no-index")) for (const t of s.plain) fx.reads.push({ tok: at(t) });
+      if (s.flags.has("--no-index")) {
+        for (const t of s.plain) fx.reads.push({ tok: at(t) });
+        break;
+      }
+    // falls through: a pathspec's contents are shown
+    case "log":
+    case "whatchanged":
+    case "blame":
+    case "annotate":
+    case "difftool":
+    case "add":
+    case "stage":
+    case "hash-object":
+    case "archive":
+    case "stash":
+      // every word that is not an option may be a pathspec (option values included: a path that
+      // does not exist is harmless, and per-subcommand option arities are not modeled)
+      for (const t of dd !== -1 ? afterDD : words) fx.reads.push({ tok: at(t) });
       break;
+    case "grep": {
+      // the first operand is the pattern unless -e/-f gave it
+      const given = rest.some((t) => /^(?:-[a-zA-Z]*[ef]|--regexp|--file)(?:=|$)/.test(t.v));
+      for (const t of dd !== -1 ? afterDD : words.slice(given ? 0 : 1)) fx.reads.push({ tok: at(t) });
+      break;
+    }
     case "apply":
     case "am": {
       const patches = s.plain.length ? s.plain : [];

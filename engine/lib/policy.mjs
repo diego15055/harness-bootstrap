@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { matchAny, matchGlob, normalizePath } from "./glob.mjs";
 import { readJson, exists, isGitRepo, listFiles } from "./util.mjs";
-import { lex, parse, analyze, substitute, braceExpand, literal, toAbs, shellGlob, unknownMatcher, walkTree, stripGlobalOptions, hasUnknown, hasGlob, isPattern, isDirectory, HEAVY_DIRS, asPattern, UNKNOWN } from "./shell.mjs";
+import { lex, parse, analyze, substitute, braceExpand, literal, toAbs, shellGlob, unknownMatcher, walkTree, stripGlobalOptions, hasUnknown, hasGlob, isPattern, isDirectory, asPattern, UNKNOWN } from "./shell.mjs";
 import { fileEffects, scanArgs, patchPaths } from "./effects.mjs";
 import { resolveScope } from "./config.mjs";
 
@@ -94,10 +94,10 @@ export function defaultCommandPolicy(tier = "commercial") {
     { id: "rm-catastrophic", command: "rm", pattern: "\\brm\\s+(?:-{1,2}[\\w-]+\\s+)*(?:/|~|~/|\\$HOME|\\$\\{HOME\\}|/\\*|\\*|\\.|\\./|\\.\\.)(?:\\s|$)", reason: "Recursive deletion of a root, home or working directory." },
     { id: "disk-wipe", command: "mkfs(?:\\.\\w+)?|shred|wipefs|diskutil|dd", pattern: "\\b(?:mkfs(?:\\.\\w+)?|shred|wipefs|diskutil\\s+(?:erase\\w*|reformat))\\b|\\bdd\\b[^;&|]*\\bof=/dev/", reason: "Disk-level destructive operation." },
     { id: "pipe-to-shell", pattern: "\\b(?:curl|wget|iwr|Invoke-WebRequest|fetch)\\b[^;&]*\\|\\s*(?:sudo\\s+)?(?:ba|z|da|k|fi)?sh\\b|\\b(?:curl|wget)\\b[^;&]*\\|\\s*(?:sudo\\s+)?(?:python3?|node|perl|ruby|php)\\b", reason: "Executing remote code without review (supply-chain risk). Download, inspect and pin instead." },
-    { id: "git-no-verify", command: "git", pattern: "\\bgit\\b[^;&|\"']*\\s--no-verify\\b|\\bgit\\s+commit\\b[^;&|\"']*\\s-[a-zA-Z]*n[a-zA-Z]*(?:\\s|$)", reason: "Bypassing git hooks defeats the harness. Fix the failing check instead." },
+    { id: "git-no-verify", command: "git", pattern: "\\bgit\\b[^;&|\"']*\\s--no-v(?:e(?:r(?:i(?:fy?)?)?)?)?(?![\\w-])|\\bgit\\s+commit\\b[^;&|\"']*\\s-[a-zA-Z]*n[a-zA-Z]*(?:\\s|$)", reason: "Bypassing git hooks defeats the harness. Fix the failing check instead." },
     // git config keys are case-insensitive, and GIT_CONFIG_KEY_n / --config-env set them too
     { id: "git-hooks-path", command: "git", pattern: "^(?![^;&|]*\\bconfig\\s+(?:--(?:global|local|system|worktree|file\\s+\\S+)\\s+)*(?:--get(?:-all|-regexp)?|-l|--list)\\b)[^;&|]*\\bcore\\.hookspath\\b", flags: "i", reason: "Changing the hooks path disables the harness. Humans run `harness install-hooks`." },
-    { id: "git-force-push", command: "git", pattern: "\\bgit\\s+push\\b[^;&|]*(?:\\s--force(?![\\w-])|\\s-[a-zA-Z]*f[a-zA-Z]*(?=\\s|$)|\\s--mirror\\b|\\s\\+[\\w/.:*-]+)", reason: "Force push rewrites shared history." },
+    { id: "git-force-push", command: "git", pattern: "\\bgit\\s+push\\b[^;&|]*(?:\\s--force(?![\\w-])|\\s-[a-zA-Z]*f[a-zA-Z]*(?=\\s|$)|\\s--mi(?:r(?:r(?:or?)?)?)?(?![\\w-])|\\s\\+[\\w/.:*-]+)", reason: "Force push rewrites shared history." },
     { id: "harness-bypass", pattern: "--allow-growth\\b|\\bHARNESS_(?:SKIP|DISABLE|BYPASS|ALLOW)\\w*\\s*=", reason: "Growing the baseline or disabling the harness requires a human." },
     { id: "chmod-world", command: "chmod", pattern: "\\bchmod\\s+(?:-\\w+\\s+)*(?:[0-7]?[0-7]{2}[2367](?:\\s|$)|[ugo]*[oa][ugo]*[+=][rwxXst]*w|\\+[rwxXst]*w)", reason: "World-writable permissions." },
     { id: "sql-drop", pattern: "\\b(?:psql|mysql|mariadb|sqlite3|sqlcmd|cockroach|clickhouse-client|duckdb|mongosh|bq)\\b[^;&|]*\\b(?:DROP\\s+(?:DATABASE|SCHEMA|TABLE)|TRUNCATE\\b|dropDatabase\\()", flags: "i", reason: "Destructive SQL from the shell. Use a reviewed migration." },
@@ -125,6 +125,51 @@ export function defaultCommandPolicy(tier = "commercial") {
     ask.push({ id: "network-egress", command: "curl|wget|nc|ncat|scp|rsync|ftp|sftp", pattern: "\\b(?:curl|wget|nc|ncat|scp|rsync|ftp|sftp)\\b", reason: "Network egress from the agent shell." });
   }
   return { deny, ask, mcp: { deny: [], ask: [] } };
+}
+
+// Patterns of default command rules shipped by earlier versions: an upgrade replaces a rule
+// still carrying one of them, and keeps any rule the project edited.
+const SHIPPED_PATTERNS = {
+  "git-no-verify": [
+    "\\bgit\\s+(?:commit|push|merge|rebase|am|cherry-pick|revert)\\b[^;&|]*\\s--no-verify\\b|\\bgit\\s+commit\\b[^;&|\"']*\\s-[a-zA-Z]*n[a-zA-Z]*(?:\\s|$)",
+    "\\bgit\\b[^;&|\"']*\\s--no-verify\\b|\\bgit\\s+commit\\b[^;&|\"']*\\s-[a-zA-Z]*n[a-zA-Z]*(?:\\s|$)",
+  ],
+  "git-hooks-path": ["\\bgit\\s+(?:-c\\s+core\\.hooksPath|config\\b[^;&|]*\\bcore\\.hooksPath)"],
+  "git-force-push": [
+    "\\bgit\\s+push\\b[^;&|]*(?:\\s--force(?!-with-lease)\\b|\\s-f\\b|\\s\\+[\\w/.-]+)",
+    "\\bgit\\s+push\\b[^;&|]*(?:\\s--force(?![\\w-])|\\s-[a-zA-Z]*f[a-zA-Z]*(?=\\s|$)|\\s--mirror\\b|\\s\\+[\\w/.:*-]+)",
+  ],
+  "chmod-world": ["\\bchmod\\s+(?:-R\\s+)?(?:0?777|a\\+rwx|o\\+w)\\b"],
+};
+
+/**
+ * Bring an installed commands.json up to the current defaults: rules still carrying a pattern an
+ * earlier version shipped are replaced, missing default rules are added, edited rules are kept.
+ * @returns {{ policy: object, updated: string[], added: string[], kept: string[] }}
+ */
+export function upgradeCommandPolicy(installed, tier = "commercial") {
+  const defaults = defaultCommandPolicy(tier);
+  const policy = { ...installed };
+  const report = { updated: [], added: [], kept: [] };
+  for (const kind of ["deny", "ask"]) {
+    const list = [...(installed[kind] || [])];
+    const elsewhere = new Set((installed[kind === "deny" ? "ask" : "deny"] || []).map((r) => r.id));
+    for (const d of defaults[kind]) {
+      const i = list.findIndex((r) => r.id === d.id);
+      if (i === -1) {
+        if (elsewhere.has(d.id)) continue; // moved to the other list on purpose
+        list.push(d);
+        report.added.push(d.id);
+      } else if (list[i].pattern !== d.pattern || list[i].flags !== d.flags) {
+        if ((SHIPPED_PATTERNS[d.id] || []).includes(list[i].pattern)) {
+          list[i] = { ...list[i], ...d };
+          report.updated.push(d.id);
+        } else report.kept.push(d.id);
+      }
+    }
+    policy[kind] = list;
+  }
+  return { policy, ...report };
 }
 
 // ------------------------------------------------------------------ loading
@@ -256,6 +301,8 @@ const MAX_BASES = 12;
 const DEVICES = /^\/dev\/(?:null|zero|u?random|stdin|stdout|stderr|tty|fd\/\d+)$/;
 const LEADING_KEYWORD = /^(?:!|\{|\}|do|done|then|else|elif|if|fi|while|until|coproc|time)$/;
 const PROBE = "__harness_probe__";
+const WALK_LIMIT = 200000;
+const MAX_ARGV = 32;
 
 /** Words and operators of a command line (quotes removed). */
 export function tokenize(cmd) {
@@ -375,10 +422,21 @@ function judgeSegment(st, seg, depth, piped = null) {
     return;
   }
   const local = a.chdir.length ? { ...st, bases: resolveDirs(st, a.chdir) } : st;
-  for (const r of seg.redirs) judgeRedirect(local, r);
+  if (!seg.expanded) for (const r of seg.redirs) judgeRedirect(local, r);
   matchRules(st, seg, a);
   if (a.kind !== "cmd") return;
-  for (const script of a.split) judgeScript(st, script, depth + 1);
+  if (!seg.expanded) for (const script of a.split) judgeScript(st, script, depth + 1);
+  if (!seg.expanded) {
+    // braces, field splitting and globs can add words, which moves every later argument
+    // (grep {KEY,.env} is grep KEY .env); and a pattern in the command name picks the program
+    const argvs = expandArgv(local, a.words);
+    if (argvs === "many") st.hits.push({ decision: "ask", id: "shell:computed-args", reason: "The arguments expand to too many combinations to check. Write them literally." });
+    else if (argvs) {
+      const lead = seg.words.slice(0, seg.words.length - a.words.length);
+      for (const words of argvs) judgeSegment(st, { ...seg, words: [...lead, ...words], expanded: true }, depth, piped);
+      return;
+    }
+  }
 
   const head = a.words[0];
   const rest = a.words.slice(1).map((t) => quoteWord(t.v)).join(" ");
@@ -405,6 +463,15 @@ function judgeSegment(st, seg, depth, piped = null) {
     case "pushd":
       changeDir(st, a);
       return;
+    case "set": {
+      // set -- a b: new positional parameters (union: control flow is not followed)
+      const k = a.args.findIndex((t) => t.v === "--" || !/^[-+]/.test(t.v));
+      if (k !== -1) bindPositional(st, a.args.slice(a.args[k].v === "--" ? k + 1 : k), setVar);
+      return;
+    }
+    case "shift":
+      for (let i = 1; i < 9; i++) setVar(st, String(i), st.env.get(String(i + 1)) || [UNKNOWN]);
+      return;
     case "alias":
       for (const t of a.args) {
         const m = /^([^=\s]+)=(.*)$/s.exec(t.v);
@@ -420,10 +487,13 @@ function judgeSegment(st, seg, depth, piped = null) {
       return;
     }
   }
+  // wrapper options that read a file: xargs -a, uv run --env-file, dotenv -e
+  for (const tok of a.reads) judgeRef(local, { tok }, "read");
   const fx = fileEffects(a, seg);
   for (const ref of fx.reads) judgeRef(local, ref, "read");
   for (const ref of fx.writes) judgeRef(local, ref, "write");
-  for (const tok of fx.nested) judgeScript(st, tok.v, depth + 1);
+  for (const tok of fx.nested) judgeNested(st, tok, depth);
+  if (fx.operands?.length) judgeOperands(local, fx, a);
   for (const argv of fx.nestedArgv) judgeSegment(local, { words: argv, redirs: [] }, depth + 1);
   for (const sc of fx.scripts) judgeInlineScript(local, sc, depth);
   if (fx.unknownExec) st.hits.push({ decision: "ask", id: "shell:computed-command", reason: fx.unknownExec });
@@ -480,6 +550,129 @@ function judgeRedirect(st, r) {
       judgeRef(st, { tok: w }, "write");
       break;
   }
+}
+
+/** $1…$9, $@ and $* from a list of argument tokens. */
+function bindPositional(st, toks, set = (s, n, v) => s.env.set(n, v)) {
+  for (let i = 1; i <= 9; i++) set(st, String(i), toks[i - 1] ? [toks[i - 1].pat] : [""]);
+  const all = toks.length ? toks.map((t) => t.pat) : [""];
+  set(st, "@", all);
+  set(st, "*", all);
+}
+
+/** A shell string run by sh -c / eval / heredoc, with the arguments it receives as $0, $1… */
+function judgeNested(st, tok, depth) {
+  if (!tok.positional) return judgeScript(st, tok.v, depth + 1);
+  const names = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "@", "*"];
+  const saved = names.map((n) => [n, st.env.get(n)]);
+  st.env.set("0", tok.positional[0] ? [tok.positional[0].pat] : [""]);
+  bindPositional(st, tok.positional.slice(1));
+  try {
+    judgeScript(st, tok.v, depth + 1);
+  } finally {
+    for (const [n, v] of saved) (v ? st.env.set(n, v) : st.env.delete(n));
+  }
+}
+
+/**
+ * The words a segment's arguments become, when that differs from one word per argument.
+ * Returns null (nothing moves), "many" (too many combinations) or a list of argument lists.
+ */
+function expandArgv(st, words) {
+  let changed = false;
+  const perWord = [];
+  for (let k = 0; k < words.length; k++) {
+    const tok = words[k];
+    if (!tok.dyn && !isPattern(tok.pat)) {
+      perWord.push([[tok]]);
+      continue;
+    }
+    const alts = new Map();
+    for (const base of st.bases) {
+      if (base === UNKNOWN) continue;
+      for (const fields of wordFields(st, tok, base)) alts.set(fields.map((f) => f.pat).join("\0"), fields);
+    }
+    const list = [...alts.values()];
+    const moves = list.some((f) => f.length !== 1);
+    const head = k === 0 && /[\uE001-\uE004\uE006-\uE008]/.test(tok.pat) && list.some((f) => f.length !== 1 || f[0].v !== tok.v);
+    if (list.length && (moves || head)) {
+      changed = true;
+      perWord.push(list);
+    } else perWord.push([[tok]]);
+  }
+  if (!changed) return null;
+  let argvs = [[]];
+  for (const options of perWord) {
+    const next = [];
+    for (const argv of argvs) for (const fields of options) next.push([...argv, ...fields]);
+    if (next.length > MAX_ARGV) return "many";
+    argvs = next;
+  }
+  return argvs;
+}
+
+/** One word's possible expansions from a base, each a list of fields (bash: brace, parameter, split, glob). */
+function wordFields(st, tok, base) {
+  const ifs = new RegExp(`[ \\t\\n${(st.ifs || "").replace(/[\]\\^-]/g, "\\$&")}]+`);
+  let combos = [[]];
+  for (const b of braceExpand(tok.pat)) {
+    const options = substitute(b, st.env, { cwd: base, root: st.ctx.root }).map((v) => {
+      const parts = tok.dyn && !tok.quoted ? v.split(ifs).filter(Boolean) : [v];
+      return parts.flatMap((p) => globFields(st, p, base));
+    });
+    const next = [];
+    for (const c of combos) for (const f of options) next.push([...c, ...f]);
+    combos = next.slice(0, 16);
+  }
+  return combos.map((fields) => fields.map((p) => ({ v: literal(p), pat: p, quoted: true, dyn: hasUnknown(p) })));
+}
+
+function globFields(st, p, base) {
+  if (!hasGlob(p) || hasUnknown(p)) return [p];
+  const matches = shellGlob(toAbs(p, base), { dot: st.dotglob, limit: 512 });
+  if (!matches.length) return [p];
+  return p.startsWith("/") ? matches : matches.map((m) => normalizePath(path.relative(base, m)) || ".");
+}
+
+/**
+ * Arguments of a program whose effects are not modeled (or of a script it runs): it may read or
+ * change any file it is given, so a read-denied or write-denied one is asked.
+ */
+function judgeOperands(st, fx, a) {
+  const program = fx.operandsOf ? fx.operandsOf.v : a.cmd;
+  if (fx.operandsOf && isHarnessCli(st, fx.operandsOf)) return;
+  for (const raw of fx.operands) {
+    let tok = raw;
+    const eq = tok.v.indexOf("=");
+    if ((/^-/.test(tok.v) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(tok.v)) && eq > 0 && tok.pat.includes("=")) {
+      tok = { ...tok, v: tok.v.slice(eq + 1), pat: tok.pat.slice(tok.pat.indexOf("=") + 1) };
+    } else if (!tok.dyn && /^-/.test(tok.v)) continue;
+    if (!tok.v || /^[a-z][\w+.-]*:\/\//i.test(tok.v)) continue;
+    for (const base of st.bases) {
+      if (base === UNKNOWN) continue;
+      for (const alt of expandWord(st, tok, base)) {
+        if (hasUnknown(alt)) continue;
+        const abs = toAbs(alt, base);
+        for (const p of hasGlob(abs) ? shellGlob(abs, { dot: st.dotglob }) : [abs]) {
+          if (DEVICES.test(p) || isDirectory(p)) continue;
+          const label = `${program} is given ${shown(st, tok, p)}`;
+          const r = decidePath(st.ctx, st.policy, p, "read", "/");
+          if (r.decision === "deny") {
+            st.hits.push({ decision: "ask", id: "path:read", reason: `${label} — ${r.reason} The harness does not know what ${program} does with it; approve only if it should read that file.` });
+            continue;
+          }
+          const w = decidePath(st.ctx, st.policy, p, "write", "/");
+          if (w.decision === "deny") st.hits.push({ decision: "ask", id: "path:write", reason: `${label} — ${w.reason} The harness does not know what ${program} does with it; approve only if it should change that file.` });
+        }
+      }
+    }
+  }
+}
+
+/** The harness's own CLI (node harness/bin/harness.mjs …) is part of the policy's trusted base. */
+function isHarnessCli(st, tok) {
+  const bin = path.join(st.ctx.harnessDir || path.join(st.ctx.root, "harness"), "bin") + path.sep;
+  return st.bases.every((b) => b !== UNKNOWN && !tok.dyn && toAbs(tok.pat, b).startsWith(bin));
 }
 
 // ------------------------------------------------------------------ resolution
@@ -569,8 +762,14 @@ function judgeCertain(st, abs, op, ref, tok) {
   }
   if (!isDirectory(abs)) return;
   if (ref.rootOk && isRootOrAbove(st, abs)) return;
-  const worst = worstIn(st, treeFiles(st, abs, ref.recursive, ref.filter), op);
+  const files = treeFiles(st, abs, ref.recursive, ref.filter);
+  const worst = worstIn(st, files, op);
   if (worst) addPathHit(st, worst.res, `${shown(st, tok, abs)} (includes ${rootRel(st, worst.path)})`, op);
+  else if (files.truncated) st.hits.push(truncatedHit(st, abs, op));
+}
+
+function truncatedHit(st, dir, op) {
+  return { decision: "ask", id: `path:${op}`, reason: `${op} ${rootRel(st, dir)} — it holds more than ${WALK_LIMIT} entries, too many to check for protected files. Narrow the path.` };
 }
 
 function isRootOrAbove(st, abs) {
@@ -606,16 +805,37 @@ function decideFast(st, abs, op) {
   return decideAbs(st.ctx, st.policy, abs, op);
 }
 
-function walk(st, dir, all = false) {
-  const entries = walkTree(dir, { cache: st.walkCache, all });
+function walk(st, dir) {
+  // dependency and build directories are walked too: a protected file there is still protected
+  const entries = walkTree(dir, { cache: st.walkCache, all: true, limit: WALK_LIMIT });
   const links = st.walkCache.get("links") || new Set();
   for (const l of entries.links || []) links.add(l);
   st.walkCache.set("links", links);
   return entries;
 }
 
-/** Files a recursive operation on `dir` reaches. mode: all | visible | visible-hidden | nohidden. */
+/**
+ * Files a recursive operation on `dir` reaches. mode: all | visible | visible-hidden | nohidden.
+ * The list has `.truncated` when the directory was too large to list completely.
+ */
 function treeFiles(st, dir, mode, filter) {
+  const files = treeFilesRaw(st, dir, mode, filter);
+  // only when the listing came from a walk (git's list of files is complete)
+  const entries = st.walkCache.get(`${dir}|true`);
+  if (entries?.truncated && !files.truncated) {
+    const out = [...files];
+    out.truncated = true;
+    return out;
+  }
+  return files;
+}
+
+/** Stand-ins for the files of a .git directory that was not walked. */
+function gitProbes(entries) {
+  return (entries.skipped || []).flatMap((g) => [path.join(g, "config"), path.join(g, "hooks", PROBE), path.join(g, PROBE)]);
+}
+
+function treeFilesRaw(st, dir, mode, filter) {
   const hidden = (f) => /(^|\/)\./.test(path.relative(dir, f));
   let files;
   const viaGlobs = filter?.rgGlobs?.some((g) => !g.startsWith("!"));
@@ -626,7 +846,7 @@ function treeFiles(st, dir, mode, filter) {
     if (mode === "visible") files = files.filter((f) => !hidden(f));
   } else {
     const entries = walk(st, dir);
-    files = entries.filter((f) => !entries.dirs.has(f));
+    files = [...entries.filter((f) => !entries.dirs.has(f)), ...gitProbes(entries)];
     if (mode === "nohidden" && !viaGlobs) files = files.filter((f) => !hidden(f));
   }
   if (!filter) return files;
@@ -673,14 +893,11 @@ function judgeUncertain(st, absPat, op, ref, tok) {
   if (tok.scope === "visible") {
     // files a lister prints (git ls-files, rg --files): what git does not ignore
     entries = treeFiles(st, under(prefix, root) ? prefix : root, "visible-hidden");
-  } else if (under(prefix, root)) {
-    const e = walk(st, prefix);
-    entries = e;
+  } else if (under(prefix, root) || under(root, prefix)) {
+    const e = walk(st, under(prefix, root) ? prefix : root);
+    entries = [...e, ...gitProbes(e)];
     dirs = e.dirs;
-  } else if (under(root, prefix)) {
-    const e = walk(st, root);
-    entries = e;
-    dirs = e.dirs;
+    if (e.truncated) entries.truncated = true;
   }
   const home = os.homedir();
   const extra = tok.scope !== "visible" && (under(home, prefix) || under(prefix, home)) ? homeSecretFiles(st) : [];
@@ -689,6 +906,7 @@ function judgeUncertain(st, absPat, op, ref, tok) {
   const names = (ref.names || tok.names || []).filter(Boolean);
   const nameOk = (f) => names.every((n) => matchGlob(n.ci ? path.basename(f).toLowerCase() : path.basename(f), n.ci ? n.glob.toLowerCase() : n.glob));
   let worst = worstIn(st, [...entries, ...extra, ...created], op, (f) => re.test(f) && nameOk(f));
+  if (!worst && entries.truncated) worst = { res: { decision: "ask", reason: `more than ${WALK_LIMIT} files could match and not all were checked.` }, path: under(prefix, root) ? prefix : root };
   if (!worst && prefix !== "/" && !under(prefix, root) && !under(root, prefix)) {
     // somewhere outside the project: judge the directory it lands in
     const res = decidePath(st.ctx, st.policy, path.join(prefix, PROBE), op, "/");
@@ -732,7 +950,8 @@ function judgeInto(st, ref) {
         }
         judgeCertain(st, dest, "write", {}, { v: rootRel(st, dest), pat: dest });
         if (src.abs && ref.recursive && isDirectory(src.abs)) {
-          const files = walk(st, src.abs).filter((f) => !walk(st, src.abs).dirs.has(f));
+          const files = treeFiles(st, src.abs, "all");
+          if (files.truncated) st.hits.push(truncatedHit(st, src.abs, "write"));
           const mapped = files.map((f) => path.join(dest, path.relative(src.abs, f)));
           const worst = worstIn(st, [...mapped, path.join(dest, PROBE)], "write");
           if (worst) addPathHit(st, worst.res, `${rootRel(st, dest)} (receives ${rootRel(st, worst.path)})`, "write");
@@ -790,6 +1009,22 @@ function judgeInlineScript(st, sc, depth) {
     if (sc.shell) judgeScript(st, code, depth + 1);
     for (const m of scriptMentions(code)) judgeMention(st, m, sc.lang);
   }
+  // arguments after the code reach it (sys.argv, process.argv, @ARGV) and the code parses them
+  // itself: every one may name a file, an option's value (--file=.env) included
+  const argToks = (sc.args || []).flatMap((tok) => {
+    const eq = tok.v.indexOf("=");
+    return eq > 0 && tok.pat.includes("=") ? [tok, { ...tok, v: tok.v.slice(eq + 1), pat: tok.pat.slice(tok.pat.indexOf("=") + 1) }] : [tok];
+  });
+  for (const tok of argToks) {
+    if (!tok.v && !tok.dyn) continue;
+    for (const base of st.bases) {
+      if (base === UNKNOWN) continue;
+      for (const alt of expandWord(st, tok, base)) {
+        if (hasUnknown(alt)) judgeUncertain(st, toAbs(alt, base), "read", {}, tok);
+        else judgeMention({ ...st, bases: [base] }, literal(alt), sc.lang, `${sc.lang} code is given ${tok.v}`);
+      }
+    }
+  }
 }
 
 /**
@@ -797,9 +1032,8 @@ function judgeInlineScript(st, sc, depth) {
  * is denied, a write-protected one is denied (or asked, as the policy says), and a directory
  * holding protected files is asked. Writes outside the project are not judged here.
  */
-function judgeMention(st, mention, lang) {
+function judgeMention(st, mention, lang, label = `${lang} code names ${mention}`) {
   const pat = mention.startsWith("~/") ? os.homedir() + mention.slice(1) : mention;
-  const label = `${lang} code names ${mention}`;
   for (const base of st.bases) {
     if (base === UNKNOWN) continue;
     const abs = toAbs(asPattern(pat).replace(/[\uE006-\uE008]/g, (c) => ({ "\uE006": "{", "\uE007": ",", "\uE008": "}" })[c]), base);
@@ -818,14 +1052,14 @@ function judgeMention(st, mention, lang) {
         if (w.decision === "deny") return;
         continue;
       }
-      if (isDirectory(p) && !HEAVY_DIRS.has(path.basename(p))) {
+      if (isDirectory(p)) {
         // a directory whose every entry is protected is as protected as its files
         const probe = decidePath(st.ctx, st.policy, path.join(p, PROBE), "write", "/");
         if (probe.decision === "deny") {
           st.hits.push({ decision: "deny", id: "path:write", reason: `${label}/ — ${probe.reason} Inline code may write anything under a directory it names.` });
           return;
         }
-        const files = walk(st, p).filter((f) => !walk(st, p).dirs.has(f));
+        const files = treeFiles(st, p, "all");
         const worst = worstIn(st, files, "write") ?? worstIn(st, files, "read");
         if (worst) st.hits.push({ decision: "ask", id: "path:write", reason: `${label}, which holds ${rootRel(st, worst.path)} (${worst.res.reason}) Inline code may change anything under a directory it names.` });
       }
@@ -885,6 +1119,7 @@ export function decideSearch(ctx, policy, search, cwd = ctx.root) {
   const globs = [...include.flatMap((g) => splitGlobList(g)), ...exclude.flatMap((g) => splitGlobList(g)).map((g) => (g.startsWith("!") ? g.slice(1) : `!${g}`))];
   const files = treeFiles(st, rootAbs, globs.some((g) => !g.startsWith("!")) ? "all" : "visible-hidden", globs.length ? { rgGlobs: globs } : null);
   const worst = worstIn(st, files, "read");
+  if (!worst && files.truncated) return { decision: "ask", reason: `searching ${label} — it holds more than ${WALK_LIMIT} entries, too many to check for protected files. Narrow the path or the file filter.` };
   if (!worst) return { decision: "allow", reason: "" };
   const rel = rootRel(st, worst.path);
   return {
@@ -903,16 +1138,28 @@ function splitGlobList(g) {
 /** Read tools given glob patterns (read_many_files paths/include): every match is read. */
 export function decideReadGlobs(ctx, policy, patterns, cwd = ctx.root) {
   const st = { ctx, policy, hits: [], walkCache: new Map(), misc: new Map(), bases: [cwd] };
-  const base = path.resolve(cwd);
-  const entries = walk(st, base);
-  const files = entries.filter((f) => !entries.dirs.has(f));
   for (const raw of patterns) {
-    const g = normalizePath(String(raw).replace(/^\.\//, ""));
+    // the walk starts at the pattern's literal directory: ~/.ssh/id*, /etc/*, ../other/**
+    const text = normalizePath(String(raw).replace(/^~(?=$|\/)/, os.homedir()));
+    const abs = normalizePath(path.isAbsolute(text) ? text : path.join(path.resolve(cwd), text));
+    const parts = abs.split("/");
+    const k = parts.findIndex((c) => /[*?[{]/.test(c));
+    const prefix = k <= 0 ? abs : parts.slice(0, k).join("/") || "/";
+    const g = k <= 0 ? "" : parts.slice(k).join("/");
+    const self = decidePath(ctx, policy, prefix, "read", "/");
+    if (self.decision !== "allow") return { decision: self.decision, reason: `${raw}: ${self.reason}` };
+    if (!isDirectory(prefix)) continue;
+    const entries = walk(st, prefix);
+    const outside = !(prefix + "/").startsWith(path.resolve(cwd) + "/");
+    const files = [...entries.filter((f) => !entries.dirs.has(f)), ...(outside ? homeSecretFiles(st).filter((f) => f.startsWith(prefix + "/")) : [])];
+    const bare = !String(raw).includes("/");
     const worst = worstIn(st, files, "read", (f) => {
-      const rel = normalizePath(path.relative(base, f));
-      return matchGlob(rel, g) || (!g.includes("/") && matchGlob(path.basename(f), g)) || matchGlob(rel, `${g.replace(/\/$/, "")}/**`);
+      const rel = normalizePath(path.relative(prefix, f));
+      if (!g) return true;
+      return matchGlob(rel, g) || (bare && matchGlob(path.basename(f), g)) || matchGlob(rel, `${g.replace(/\/$/, "")}/**`);
     });
     if (worst) return { decision: worst.res.decision, reason: `${raw} matches ${rootRel(st, worst.path)}: ${worst.res.reason}` };
+    if (entries.truncated) return { decision: "ask", reason: `${raw} — ${rootRel(st, prefix)} holds more than ${WALK_LIMIT} entries, too many to check for protected files. Narrow the pattern.` };
   }
   return { decision: "allow", reason: "" };
 }

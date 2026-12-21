@@ -210,7 +210,10 @@ node "$SKILL_DIR/scripts/scaffold.mjs" --upgrade --root . [--add-new-rules]
 Engine files (`harness/bin`, `lib`, `guards/core`, `evals/core`) are replaced. Pack rules the project
 never edited are updated in place (tracked in `harness/.packs.json`); edited ones are kept and
 reported. New pack rules are listed, and added only with `--add-new-rules` after the user agrees.
-Then `sync`, `check`, `eval`, and summarize the CHANGELOG entries between the two versions.
+Default command rules in `harness/policy/commands.json` that still carry a pattern an earlier
+version shipped are refreshed, and new default rules are added; rules the project edited are kept
+and reported. Then `sync`, `check`, `eval`, and summarize the CHANGELOG entries between the two
+versions.
 
 ## Audit mode
 
