@@ -81,6 +81,20 @@ if (process.platform !== "win32") {
       ["allow", `cat ${up}${d}/${rest}/src/a.ts`],
       ["allow", "cd src && cat ../src/a.ts"],
       ["allow", "cd /tmp && ls"],
+      // a drive letter only known at run time
+      ["ask", `cat ${up}$(echo ${d})/${rest}/.env`],
+      ["ask", `cd /usr && cat ../$(echo ${d})/${rest}/.env`],
+      ["ask", `cat /cygdrive/$(echo ${d})/${rest}/.env`],
+      ["ask", `cat /mnt/$(echo ${d})/${rest}/.env`],
+      ["allow", "cat $(echo src)/a.ts"],
+      // Git Bash's "/" is the folder Git is installed in
+      ["deny", `cd "${drive}:/Program Files/Git/usr" && cat ../${d}/${rest}/.env`],
+      // inline code of the Git for Windows programs
+      ["deny", `perl -e 'open(F, "${up}${d}/${rest}/.env")'`],
+      ["deny", `awk 'BEGIN { getline l < "${up}${d}/${rest}/.env" }'`],
+      ["deny", `cd /usr && perl -e 'open(F, "../${d}/${rest}/.env")'`],
+      ["deny", `python -c "open('${up}${d}/${rest}/harness/policy/paths.json','w')"`],
+      ["allow", `perl -e 'open(F, "src/a.ts")'`],
     ],
     "relative paths with backslashes": [
       ["deny", "type .\\.env"],

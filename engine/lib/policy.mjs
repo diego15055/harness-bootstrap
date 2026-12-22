@@ -791,17 +791,16 @@ function expandWord(st, tok, base, { split: doSplit = true } = {}) {
       else out.push(s);
     }
   }
-  if (WIN) {
-    // inside the project Windows' reading stands: a folder there is not a drive
-    const root = absolute(st.ctx.root, st.ctx.root);
-    for (const s of [...out]) {
-      const other = gitBashAbs(s, base);
-      if (other && !isUnder(toAbs(s, base), root)) out.push(other);
-    }
-  }
-  const alts = [...new Set(out)];
+  const alts = [...new Set(out.flatMap((s) => shellReadings(st, s, base)))];
   // too many forms to judge one by one: judge it as a path known only at run time
   return alts.length > 64 ? [UNKNOWN] : alts;
+}
+
+/** A word as it stands and, on Windows, as Git Bash reads it where that is somewhere else. */
+function shellReadings(st, word, base) {
+  // inside the project Windows' reading stands: a folder there is not a drive
+  const other = WIN && gitBashAbs(word, base);
+  return other && !isUnder(toAbs(word, base), absolute(st.ctx.root, st.ctx.root)) ? [word, other] : [word];
 }
 
 /** Absolute directories (or UNKNOWN) a list of directory words may point to. */
@@ -1167,9 +1166,14 @@ function judgeMention(st, mention, lang, label = `${lang} code names ${mention}`
   const pat = expandHome(mention);
   for (const base of st.bases) {
     if (base === UNKNOWN) continue;
-    const abs = toAbs(asPattern(pat).replace(/[\uE006-\uE008]/g, (c) => ({ "\uE006": "{", "\uE007": ",", "\uE008": "}" })[c]), base);
-    const paths = hasGlob(abs) ? shellGlob(abs, { dot: true }) : [abs];
-    if (paths.truncated) st.hits.push({ decision: "ask", id: "path:read", reason: `${label} — the pattern matches too many files to check. Name the files.` });
+    const word = asPattern(pat).replace(/[\uE006-\uE008]/g, (c) => ({ "\uE006": "{", "\uE007": ",", "\uE008": "}" })[c]);
+    // perl, awk and the other Git for Windows programs resolve names the way Git Bash does
+    const found = shellReadings(st, word, base).map((w) => {
+      const abs = toAbs(w, base);
+      return hasGlob(abs) ? shellGlob(abs, { dot: true }) : [abs];
+    });
+    const paths = found.flat();
+    if (found.some((f) => f.truncated)) st.hits.push({ decision: "ask", id: "path:read", reason: `${label} — the pattern matches too many files to check. Name the files.` });
     for (const p of paths) {
       const r = decidePath(st.ctx, st.policy, p, "read", "/");
       if (r.decision === "deny") {

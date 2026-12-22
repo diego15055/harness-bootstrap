@@ -12,6 +12,10 @@ const MARK = /[\uE001-\uE00A]/;
 // Git Bash, Cygwin and WSL names of the drives, and Git Bash's name of the temp directory
 const DRIVE_MOUNT = /^(?:\/proc)?(?:\/cygdrive|\/mnt)?\/([A-Za-z])(?=\/|$)/;
 const TMP_MOUNT = /^\/tmp(?=\/|$)/;
+// a drive letter only known at run time: /$X, /cygdrive/$X, /mnt/$X
+const UNKNOWN_MOUNT = /^(?:(?:\/proc)?\/cygdrive|\/mnt)?\/[^/]*[\uE001-\uE00A][^/]*/;
+// Git Bash's "/" is the folder Git is installed in, at its usual places
+const GIT_ROOT = /^[A-Za-z]:\/(?:Program Files(?: \(x86\))?|Users\/[^/]+\/AppData\/Local\/Programs)\/Git(?=\/|$)/i;
 
 const slash = (p) => (WIN ? p.replace(/\\/g, "/") : p);
 const slashed = (fn) => (...args) => slash(fn(...args));
@@ -76,7 +80,7 @@ function winAbs(word, base) {
   }
   if (p.startsWith("/")) {
     // /$X/repo may be a drive: what follows can sit under any root
-    if (MARK.test(p.split("/")[1])) return normalize(p.replace(/^\/[^/]*/, UNKNOWN), "");
+    if (UNKNOWN_MOUNT.test(p)) return normalize(p.replace(UNKNOWN_MOUNT, UNKNOWN), "");
     return normalize(p, root);
   }
   return normalize(`${base.slice(root.length)}/${p}`, root);
@@ -99,15 +103,17 @@ function normalize(rest, root) {
 
 /**
  * Where Git Bash takes a relative word that Windows reads as a drive-root folder named like a mount
- * (`../../../c/x`, or `../c/x` after `cd /usr`): the drive itself. Null otherwise. Which shell runs a
- * command is not known, so the caller judges both readings.
+ * (`../../../c/x`, or `../c/x` after `cd /usr`), or as one whose name is only known at run time: the
+ * drive itself. Null otherwise. Which shell runs a command is not known, so the caller judges both
+ * readings.
  */
 export function gitBashAbs(word, base) {
   if (!WIN || word.startsWith(UNKNOWN) || /^[\\/]/.test(word)) return null;
   const tmp = tmpdir();
-  const seen = isUnder(base, tmp) ? `C:/tmp${base.slice(tmp.length)}` : base; // Git Bash is in /tmp/…
+  // the folder as Git Bash names it: /tmp/…, or under its own "/"
+  const seen = isUnder(base, tmp) ? `C:/tmp${base.slice(tmp.length)}` : base.replace(GIT_ROOT, "C:").replace(/^([A-Za-z]:)$/, "$1/");
   const rooted = /^[A-Za-z]:(\/.*)$/s.exec(winAbs(word, seen))?.[1];
-  if (!rooted || !(DRIVE_MOUNT.test(rooted) || TMP_MOUNT.test(rooted))) return null;
+  if (!rooted || ![DRIVE_MOUNT, TMP_MOUNT, UNKNOWN_MOUNT].some((mount) => mount.test(rooted))) return null;
   return winAbs(rooted, base);
 }
 
