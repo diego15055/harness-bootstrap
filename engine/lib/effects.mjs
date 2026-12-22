@@ -8,6 +8,7 @@
 //   into:      the destination is a directory receiving these sources (cp/mv/ln semantics).
 import { WIN, isAbs } from "./paths.mjs";
 import { UNKNOWN, replacePlaceholder } from "./shell.mjs";
+import { commandsIn, gitCommands, joinToks } from "./indirect.mjs";
 
 /** What precedes the path in a file URL (file:///C:/x names C:/x on Windows). */
 export const FILE_URL = WIN ? /^file:\/\/(?:localhost)?(?:\/(?=[A-Za-z]:))?/i : /^file:\/\/(?:localhost)?/i;
@@ -134,8 +135,10 @@ export function interpreterOf(cmd) {
 }
 
 export const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh", "mksh", "fish", "ash", "tcsh", "csh", "yash", "posh", "rbash"]);
+// A script operand that is the standard input.
+export const STDIN = /^(?:-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)$/;
 // Commands that run a shell string given with an option.
-const SHELL_STRING = { su: ["-c", "--command"], runuser: ["-c", "--command"], script: ["-c", "--command"], flock: ["-c", "--command"] };
+const SHELL_STRING = { su: ["-c", "--command"], sg: ["-c"], runuser: ["-c", "--command"], script: ["-c", "--command"], flock: ["-c", "--command"] };
 
 const specCache = new Map();
 function specOf(cmd) {
@@ -245,11 +248,13 @@ const isRemote = (t) => /^[^/]*[^/\\]:/.test(t.v) && !/^[A-Za-z]:[\\/]/.test(t.v
 // ------------------------------------------------------------------ effects
 
 /**
+ * `runs` in the result, one entry for each way: the command executes text it is handed, its standard input or, with `proc`, the
+ * output of <(…). { shell, lang, positional, proc?, cron? }
  * @param a analyze() result of shell.mjs (kind "cmd")
  * @param seg the segment (for heredoc bodies)
  */
 export function fileEffects(a, seg = { redirs: [] }) {
-  const fx = { reads: [], writes: [], scripts: [], nested: [], nestedArgv: [] };
+  const fx = { reads: [], writes: [], scripts: [], nested: [], nestedArgv: [], runs: [] };
   if (a.kind !== "cmd") return fx;
   const cmd = a.cmd;
   // xargs appends its input: what the pipe feeds it when known (policy.mjs), else anything
@@ -302,7 +307,11 @@ export function fileEffects(a, seg = { redirs: [] }) {
     for (let i = 0; i < args.length; i++) {
       const v = args[i].v;
       if (["-o", "+o", "-O", "+O"].includes(v)) i++;
-      else if (v === "--rcfile" || v === "--init-file") R(args[++i]);
+      else if (v === "--rcfile" || v === "--init-file") {
+        const file = args[++i];
+        if (file?.proc) fx.runs.push({ shell: true, proc: file.proc.script });
+        else R(file);
+      }
       else if (v === "--") {
         at = i + 1;
         break;
@@ -316,13 +325,18 @@ export function fileEffects(a, seg = { redirs: [] }) {
     }
     const ops = args.slice(at);
     // sh -c 'script' $0 $1 …   ·   sh -s $1 $2 … <<< 'script'
+    if (c && a.xargs && at === a.args.length) fx.runs.push({ shell: true }); // xargs sh -c: the input is the script
     if (c && ops[0]) fx.nested.push({ ...ops[0], positional: ops.slice(1) });
-    else if (ops[0] && !stdinScript) {
+    else if (c) return fx;
+    else if (stdinScript || !ops[0] || STDIN.test(ops[0].v) || ops[0].proc) {
+      fx.runs.push({ shell: true, positional: [{ v: cmd, pat: cmd }, ...(stdinScript ? ops : ops.slice(1))], proc: stdinScript ? null : ops[0]?.proc?.script });
+      return fx;
+    } else {
       R(ops[0]);
       fx.operands = ops.slice(1);
       fx.operandsOf = ops[0];
     }
-    for (const body of stdin) fx.nested.push({ v: body, pat: body, positional: [{ v: cmd, pat: cmd }, ...(stdinScript ? ops : [])] });
+    for (const body of stdin) fx.nested.push({ v: body, pat: body, positional: [{ v: cmd, pat: cmd }] });
     return fx;
   }
   if (cmd === "eval" || cmd === "iex" || cmd === "invoke-expression") {
@@ -333,18 +347,37 @@ export function fileEffects(a, seg = { redirs: [] }) {
     const s = scanArgs(args, { roles: new Map(SHELL_STRING[cmd].map((n) => [n, { role: "code", arity: 1 }])) });
     const code = s.opts.find((o) => o.role === "code")?.vals[0];
     if (code) fx.nested.push(code);
+    else if (cmd === "su" || cmd === "runuser") fx.runs.push({ shell: true });
+    else {
+      fx.operands = args;
+      fx.unmodeled = true; // script FILE cmd args · flock FILE cmd args
+    }
     return fx;
   }
-  if (a.prefixes.includes("watch") && a.words.length === 1) {
-    // watch 'cmd args' runs its argument through sh -c
-    fx.nested.push(a.words[0]);
+  if ((cmd === "source" || cmd === ".") && args[0] && (STDIN.test(args[0].v) || args[0].proc)) {
+    fx.runs.push({ shell: true, positional: args, proc: args[0].proc?.script });
+    return fx;
   }
+  if (cmd === "at" || cmd === "batch" || cmd === "crontab") {
+    const s = scanArgs(args, { roles: new Map([["-f", { role: "read", arity: 1 }], ["-t", { role: "value", arity: 1 }], ["-q", { role: "value", arity: 1 }], ["-u", { role: "value", arity: 1 }]]) });
+    const file = s.opts.find((o) => o.role === "read")?.vals[0] ?? (cmd === "crontab" && s.plain[0]?.v !== "-" ? s.plain[0] : null);
+    if (file) R(file);
+    else fx.runs.push({ shell: true, cron: cmd === "crontab" });
+    return fx;
+  }
+  // a runner given one quoted line passes it to a shell: watch 'cmd args', npx -c 'cmd args'
+  if (a.prefixes.length && /\s/.test(a.words[0].v)) fx.nested.push(joinToks(a.words));
+  fx.nested.push(...commandsIn(cmd, args));
   if (cmd === "parallel") {
     // GNU parallel: template ::: inputs (or stdin), {} placeholders
     const sep = args.findIndex((t) => t.v === ":::" || t.v === "::::");
     const s = scanArgs(sep === -1 ? args : args.slice(0, sep), { roles: new Map(["-j", "--jobs", "-S", "--sshlogin", "--joblog", "--results", "--tmpdir", "-a", "--arg-file", "--colsep", "-d", "--delimiter", "-I", "--timeout", "--retries", "--halt", "--delay", "--memfree", "--load", "-n", "--max-args", "-N"].map((n) => [n, { role: "value", arity: 1 }])) });
     const template = s.plain;
     const inputs = sep === -1 ? [unknownTok()] : args.slice(sep + 1).filter((t) => t.v !== ":::" && t.v !== "::::");
+    // the command is a line for a shell; with none, each input is one
+    if (!template.length && sep === -1) fx.runs.push({ shell: true });
+    else if (!template.length) fx.nested.push(...inputs);
+    else if (/\s/.test(template[0].v)) fx.nested.push(replacePlaceholder(joinToks(template), "{}"));
     if (template.length) {
       for (const input of inputs.length ? inputs : [unknownTok()]) {
         const words = template.some((t) => t.v.includes("{}")) ? template.map((t) => (t.v === "{}" ? input : replacePlaceholder(t, "{}"))) : [...template, input];
@@ -366,7 +399,8 @@ export function fileEffects(a, seg = { redirs: [] }) {
       const text = rest.map((t) => t.v).join(" ").replace(/^\s*(?:&\s*)?\{(.*?)\}?\s*$/s, "$1");
       fx.scripts.push({ lang: "ps", text, dyn: rest.some((t) => t.dyn), shell: true });
     }
-    for (const body of stdin) fx.scripts.push({ lang: "ps", text: body, shell: true });
+    if (!rest.length || (rest.length === 1 && rest[0].v === "-")) fx.runs.push({ lang: "ps", shell: true });
+    else for (const body of stdin) fx.scripts.push({ lang: "ps", text: body, shell: true });
     return fx;
   }
   if (interp) {
@@ -397,7 +431,11 @@ export function fileEffects(a, seg = { redirs: [] }) {
       fx.scripts.push({ lang: interp.lang, text, dyn: c.dyn, shell: interp.shell, args: codeArgs });
     }
     for (const o of s.opts) if (o.role === "read" && o.vals[0]) R(o.vals[0]);
-    for (const body of stdin) fx.scripts.push({ lang: interp.lang, text: body, shell: interp.shell });
+    const script = /^(?:deno|bun)$/.test(interp.name) && s.plain[0]?.v === "run" ? s.plain[1] : s.plain[0];
+    // python -mjson.tool names a module; what it is piped is data
+    const module = interp.lang === "py" && args.some((t) => /^-[a-zA-Z]*m/.test(t.v));
+    if (!codes.length && !module && (!script || STDIN.test(script.v) || script.proc)) fx.runs.push({ lang: interp.lang, shell: interp.shell, proc: script?.proc?.script });
+    else for (const body of stdin) fx.scripts.push({ lang: interp.lang, text: body, shell: interp.shell });
     if (interp.name === "perl" && (s.opts.some((o) => o.role === "inplace") || [...s.flags].some((f) => /^-[a-zA-Z]*i/.test(f)))) {
       for (const t of s.plain) W(t);
     }
@@ -453,12 +491,14 @@ export function fileEffects(a, seg = { redirs: [] }) {
   const spec = specOf(cmd);
   if (!spec) {
     fx.operands = args;
+    fx.unmodeled = true;
     return fx;
   }
   const s = scanArgs(args, spec);
   for (const o of s.opts) {
     const last = o.vals[o.vals.length - 1];
     if (o.role === "read" || o.role === "pfile") R(last);
+    if (o.role === "pfile" && spec.lang && last && (STDIN.test(last.v) || last.proc)) fx.runs.push({ lang: spec.lang, proc: last.proc?.script });
     else if (o.role === "write") W(last);
   }
   const recursive = spec.rec === true ? (cmd === "rg" || cmd === "ag" || cmd === "ack" ? "visible" : "all") : [...spec.recSet].some((f) => s.flags.has(f)) ? "all" : undefined;
@@ -735,6 +775,9 @@ function gitEffects(args, fx, stdin) {
   const at = (t) => (base && !isAbs(t.v) ? joinTok(base, t) : t);
   const sub = args[i]?.v;
   const rest = args.slice(i + 1);
+  const run = gitCommands(args.slice(0, i), sub, rest);
+  fx.nested.push(...run.nested);
+  fx.nestedArgv.push(...run.argv);
   const s = scanArgs(rest, { roles: new Map(["-m", "--message", "-F", "--file", "-s", "--source", "-b", "-B", "--conflict", "-p", "--pathspec-from-file", "-o", "--output"].map((n) => [n, { role: n === "-F" || n === "--file" || n === "--pathspec-from-file" ? "read" : n === "-o" || n === "--output" ? "write" : "value", arity: 1 }])) });
   for (const o of s.opts) {
     if (o.role === "read" && o.vals[0] && o.vals[0].v !== "-") fx.reads.push({ tok: at(o.vals[0]) });

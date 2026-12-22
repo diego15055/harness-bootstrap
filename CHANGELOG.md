@@ -94,6 +94,22 @@ projects is `engine/VERSION`; `scaffold --upgrade` reads this file to tell users
 - Fifth review, fixed: those extra readings could multiply (a chain of `nice -Xn` took seconds per
   link pair). Each simple command is now held to the nesting depth, and a command line to 1,000
   judged segments; beyond either it is asked.
+- **Commands that reach a program indirectly are judged.** `echo 'git push --force' | sh` was allowed:
+  the policy read `echo` and `sh`, not the text between them. These are now judged as the commands
+  they become:
+  - text piped or redirected into a shell or an interpreter (`echo`, `printf`, `cat <<EOF`, a file;
+    `|`, `<<<`, `<(…)`, `>(…)`, `exec <`), also through groups, loops and functions of the line;
+  - `trap`, `crontab -`, `at`, `parallel` and `xargs sh -c`;
+  - variables that hold a command: `GIT_EDITOR`, `PAGER`, `LESSOPEN`, `GIT_SSH_COMMAND`, `GIT_CONFIG_*`;
+  - git settings and options that run one: `-c core.pager=…`, `config core.editor …`, `rebase -x`,
+    `bisect run`, `submodule foreach`, `difftool -x`, `grep -O`, `--upload-pack`, `ext::` addresses;
+  - options of other programs: `tar --checkpoint-action`, `rsync -e`, `ssh -o ProxyCommand`,
+    `vim -c '!…'`, `npx -c`, `tmux`, `gh alias set`;
+  - process calls written out in inline code: `os.system("…")`, `spawn("git", ["push"])`, `` `…` ``;
+  - the arguments of a program the policy does not model (`rtk git push`, `strace sh -c …`).
+
+  Text that cannot be known (`base64 -d | sh`, `node gen.mjs | sh`) is asked. A git alias given
+  with `-c alias.x=…` is judged by what it runs, so one that skips hooks is now denied, not asked.
 - Programs the policy does not model are asked when given a read- or write-denied file
   (`mytool .env`, `node x.js .env`, `docker run --env-file .env`).
 - `git diff`, `log`, `blame`, `grep`, `add`, `stash` and `hash-object` read the paths they are given

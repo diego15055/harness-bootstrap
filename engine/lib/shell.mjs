@@ -237,6 +237,7 @@ export function lex(src) {
       word();
       w.v += s.slice(i, next);
       w.pat += "/dev/fd/63";
+      w.proc = { op: ch, script: inner };
       subs.push(inner);
       i = next;
       continue;
@@ -282,7 +283,7 @@ export function lex(src) {
 }
 
 /** One ANSI-C escape ($'\x63at'): [text, chars consumed after the backslash]. */
-function ansiEscape(s, k) {
+export function ansiEscape(s, k) {
   const c = s[k];
   const simple = { n: "\n", t: "\t", r: "\r", a: "\x07", b: "\b", e: "\x1b", E: "\x1b", f: "\f", v: "\v", "\\": "\\", "'": "'", '"': '"', "?": "?" };
   if (c in simple) return [simple[c], 1];
@@ -337,14 +338,52 @@ function subPattern(inner) {
 
 // ------------------------------------------------------------------ parser
 
-/** Simple commands in order. Segment: { words, redirs: [{op, fd, word?, body?}], pipedFrom }. */
+const CLOSES = { "}": ["{"], fi: ["if"], done: ["while", "until", "for", "select"], esac: ["case"] };
+const OPENS = new Set(Object.values(CLOSES).flat());
+const BETWEEN = new Set(["!", "do", "then", "else", "elif", "time", "coproc"]);
+
+/**
+ * Simple commands in order. Segment: { words, redirs: [{op, fd, word?, body?}], pipedFrom, from }.
+ * `from` is what a pipe connects to its input: the segments that write to it, for the command itself or
+ * for the group it is in (`… | (cd x; sh)`), and undefined when there is no pipe. `outer` are the
+ * redirections of the groups around it (`{ sh; } <<< …`).
+ */
 export function parse(src) {
   const toks = lex(src);
   const segments = [];
+  const groups = [];
+  let unit = []; // what a pipe right here would read: the last command, or the group that just ended
   let cur = { words: [], redirs: [], pipedFrom: false };
+  const open = (kind) => groups.push({ kind, start: segments.length, from: cur.from });
+  const close = (kinds) => {
+    if (!kinds.includes(groups.at(-1)?.kind)) return null;
+    const all = segments.slice(groups.pop().start);
+    unit = all.filter((x) => !x.into);
+    return all;
+  };
+  const redirect = (all, redirs) => {
+    if (redirs.length) for (const x of all || []) (x.outer ||= []).push(...redirs);
+  };
   const flush = (op) => {
-    if (cur.words.length || cur.redirs.length) segments.push(cur);
-    cur = { words: [], redirs: [], pipedFrom: op === "|" || op === "|&" };
+    if (op === ";" && cur.pipedFrom && !cur.words.length && !cur.redirs.length) return; // `a |` goes on in the next line
+    if (cur.words.length || cur.redirs.length) {
+      const closing = [];
+      for (const t of cur.words) {
+        if (t.quoted || !(OPENS.has(t.v) || CLOSES[t.v] || BETWEEN.has(t.v))) break;
+        if (OPENS.has(t.v)) open(t.v);
+        else if (CLOSES[t.v]) closing.push(CLOSES[t.v]);
+      }
+      segments.push(cur);
+      if (cur.words.length) unit = [cur];
+      else redirect(cur.group, cur.redirs);
+      for (const kinds of closing) redirect(close(kinds), cur.redirs);
+    }
+    let group = null;
+    if (op === "(") open("(");
+    else if (op === ")") group = close(["("]);
+    const piped = op === "|" || op === "|&";
+    if (piped) for (const x of unit) x.into = true;
+    cur = { words: [], redirs: [], pipedFrom: piped, from: piped ? unit : groups.at(-1)?.from, group };
   };
   for (let i = 0; i < toks.length; i++) {
     const t = toks[i];
@@ -422,13 +461,15 @@ export function commandName(word) {
   return WIN ? base.toLowerCase().replace(/(?<=.)\.(?:exe|cmd|bat|com|ps1)$/, "") : base;
 }
 
+const valueOf = (t) => ({ ...t, v: t.v.slice(t.v.indexOf("=") + 1), pat: t.pat.slice(t.pat.indexOf("=") + 1) });
+
 /**
  * What a segment does, structurally: { kind: "cmd"|"assign"|"loop"|"none", assigns, cmd, words,
- * args, chdir (words), xargs, split (scripts from env -S), loopVar, loopValues }.
+ * args, chdir (words), xargs, split (scripts from env -S), sets (variables env gives), loopVar, loopValues }.
  */
 export function analyze(seg) {
   const w = [...seg.words];
-  const out = { assigns: [], chdir: [], reads: [], xargs: false, split: [], prefixes: [], alts: [] };
+  const out = { assigns: [], sets: [], chdir: [], reads: [], xargs: false, split: [], prefixes: [], alts: [] };
   while (w.length) {
     const head = w[0];
     const v = head.v;
@@ -442,7 +483,7 @@ export function analyze(seg) {
     if (!head.quoted && v === "case") return { ...out, kind: "none" };
     if (ASSIGN.test(v)) {
       const name = /^[A-Za-z_][A-Za-z0-9_]*/.exec(v)[0];
-      out.assigns.push([name, head.pat.slice(head.pat.indexOf("=") + 1)]);
+      out.assigns.push([name, head.pat.slice(head.pat.indexOf("=") + 1), valueOf(head)]);
       w.shift();
       continue;
     }
@@ -489,7 +530,7 @@ export function analyze(seg) {
         if (p.xargs && (name === "-i" || name === "--replace")) out.xargsRepl = val?.v || "{}";
       }
       if (w[0]?.v === "--") w.shift();
-      if (p.assigns) while (w.length && ASSIGN.test(w[0].v)) w.shift();
+      if (p.assigns) while (w.length && ASSIGN.test(w[0].v)) out.sets.push([w[0].v.split(/\+?=/, 1)[0], valueOf(w.shift())]);
       for (let k = 0; k < (p.positional || 0); k++) w.shift();
       if (p.xargs) out.xargs = true;
       continue;
