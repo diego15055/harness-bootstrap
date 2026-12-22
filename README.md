@@ -30,10 +30,12 @@ Every layer runs the same zero-dependency engine, so an agent, a developer and C
 
 ## Benchmark
 
-The same app, built once with the harness and once without it. Both passed every hidden test. With the
-harness the backend came out layered, with more than twice the tests, and a blind reviewer preferred it,
-at 2.3× the cost. It was weaker in one place (the refund preview). It is one run, so an observation and
-not proof.
+The same app, built once with the harness and once without it. Both passed every hidden test. A blind
+reviewer preferred the harness version, for its structure, security, tests and interface. It cost 4× as
+much and took 2.9× as long, and it was weaker in one place (the refund preview). It is one run, so an
+observation and not proof.
+
+![The same screen without the harness (left) and with it (right)](docs/benchmark/04-sala-horarios-desktop.png)
 
 [Numbers, screenshots and the defects it turned up](docs/BENCHMARK.md)
 
@@ -49,6 +51,8 @@ not proof.
 - [Run the scripts by hand](#run-the-scripts-by-hand)
 - [What you get in your repository](#what-you-get-in-your-repository)
 - [Day to day](#day-to-day)
+- [Screens are looked at](#screens-are-looked-at)
+- [Third-party skills](#third-party-skills)
 - [Command reference](#command-reference)
 - [Customize the harness](#customize-the-harness)
 - [Upgrade](#upgrade)
@@ -87,7 +91,9 @@ which one it is. For other agents, see [Install the skill](#install-the-skill).
 | **git** | Hooks, the baseline check and `--changed` need a repository. If there is none, the skill asks before running `git init`. |
 | **An AI coding agent** | Runs the interview and the review. [16 are supported](#supported-agents); you can also [run the scripts by hand](#run-the-scripts-by-hand). |
 
-The engine makes no network requests.
+The engine makes no network requests. For projects with a UI it can start a browser that is already on
+your machine, only against `localhost`, to take screenshots. Adopting third-party skills uses the
+[`skills` CLI](https://github.com/vercel-labs/skills), which needs Node.js 22.20 or newer.
 
 ## Install the skill
 
@@ -178,7 +184,8 @@ earlier answers. Expect about 3 rounds for a prototype and up to 6 for a larger 
 | Shape | Components, how they communicate, internal layers |
 | Stack | Language, framework, datastore, authentication, CI |
 | Cross-cutting | Time zones, money, concurrency, API errors |
-| UX | Visual direction and UI kit, only if there is a UI |
+| UX | Only if there is a UI: a component kit, and two concrete visual concepts to choose from |
+| Skills | Third-party skills that fit your stack, each with source, license and audit, for you to approve |
 | Compliance and team | LGPD, GDPR, PCI DSS, HIPAA, SOC 2, ISO 27001; agents and languages |
 
 Spend your time on the invariants: they are what an agent gets wrong without noticing, and only you
@@ -383,6 +390,15 @@ Only `project.name` is required. This is a realistic plan for a new project:
     { "name": "contracts", "path": "packages/contracts", "archetype": "library", "stack": ["typescript"] }
   ],
   "flags": { "sql": true, "multiTenant": true, "pii": true, "concurrency": true, "auth": "oidc", "compliance": ["gdpr"] },
+  "ux": {
+    "concept": {
+      "palette": { "paper": "#F7FAFA", "ink": "#12282E", "petrol": "#0F5C66", "sand": "#EFE6D8" },
+      "type": "Atkinson Hyperlegible; 600 for times and names",
+      "layout": "Phone: one day at a time. Desktop: the week side by side, the chosen appointment on the right",
+      "signature": "The day drawn as a ruler: free time is open space, taken time is filled"
+    },
+    "kit": ["React Aria Components, styled with our tokens"]
+  },
   "agents": { "enabled": ["claude", "codex", "cursor"] },
   "ci": { "provider": "github" },
   "rules": {
@@ -410,6 +426,8 @@ Only `project.name` is required. This is a realistic plan for a new project:
 | `flags` | `sql`, `multiTenant`, `pii`, `money`, `concurrency`, `llm`, `events`, `publicApi`: true or false |
 | `flags.auth` | `none`, `oidc`, `jwt`, `session`, `apikey`, `mtls` |
 | `flags.compliance` | `lgpd`, `gdpr`, `pci`, `hipaa`, `soc2`, `iso27001` |
+| `ux.concept`, `ux.kit` | Required for a new product with a UI. `ux.system` replaces the concept when a design system exists |
+| `skillset.skills` | Approved third-party skills. The [reviewed ones](#third-party-skills) need only their name: `"frontend-design": {}` |
 | `agents.enabled` | IDs from [Supported agents](#supported-agents) |
 | `ci.provider` | `auto` (default), `github`, `gitlab`, `none` |
 
@@ -438,6 +456,7 @@ they touch.
 | `harness/baseline.json` | Fingerprints of accepted existing findings (existing projects). |
 | `harness/policy/` | Protected paths and commands. By default, agents cannot read `.env`, edit the engine that governs them, force-push or use `--no-verify`. |
 | `harness/skills/` | Procedures loaded on demand: feature workflow, session handoff, harness evolution and security review, plus ADR writer, privacy review, backend craft and frontend craft when they apply. |
+| `harness/skillset.json` | The third-party skills you approved: why, where, when to load, reviewed commit and content hash. The skills themselves live in `.agents/skills/`. |
 | `docs/` | Project brief, architecture, roadmap, ADRs, plans with checkboxes and an append-only progress log: memory between sessions and between agents. |
 | `.githooks/` | `pre-commit` and `pre-push`. |
 | CI | A least-privilege `verify` job: `.github/workflows/harness.yml` with SHA-pinned actions, or `harness/ci/gitlab-ci.yml`. |
@@ -445,7 +464,7 @@ they touch.
 
 Commit all of it. The only local state, `harness/state/.cache/`, is git-ignored for you.
 
-Rules come from 12 packs (329 rules): core, security, backend, domain invariants, frontend, mobile,
+Rules come from 12 packs (330 rules): core, security, backend, domain invariants, frontend, mobile,
 infra, data/ML, AI/LLM, library/CLI, embedded and compliance. The scaffold selects them by component
 archetype, project flags and tier. They cite public standards such as OWASP ASVS 5.0, NIST SSDF, SLSA and
 WCAG 2.2.
@@ -475,8 +494,9 @@ Ask your agent for work as usual. `AGENTS.md`, and hooks where available, lead i
 1. **Start:** read `status` (active plan, last handoff, last verify).
 2. **Before editing:** read `rules-for <path>`.
 3. **While editing:** guards check each change, and policy denies or asks about risky actions.
-4. **Before saying "done":** run `verify`.
-5. **Before ending:** add a handoff to `docs/PROGRESS.md`.
+4. **After changing a screen:** run `look`, open the pictures, fix what looks wrong.
+5. **Before saying "done":** run `verify`.
+6. **Before ending:** add a handoff to `docs/PROGRESS.md`.
 
 Useful requests:
 
@@ -502,6 +522,38 @@ node harness/bin/harness.mjs verify
 PASS verify — 4/4 steps passed
 ```
 
+## Screens are looked at
+
+Tests cannot tell that a screen is ugly or confusing. In a project with a UI, `verify` has a `look` step
+that fails while a changed screen was not seen:
+
+```bash
+node harness/bin/harness.mjs look http://localhost:3000 /agenda /bookings
+```
+
+It uses a Chromium-based browser already on the machine (Chrome, Edge, or one cached by Playwright or
+Puppeteer; set `HARNESS_BROWSER` to choose), opens only local addresses, and reports sideways scrolling,
+blank pages and console errors. The agent opens each picture, fixes what it sees and closes the look with
+`look done --notes`. Where the agent's hooks report file reads, pictures it never opened are refused.
+Without a browser, use `look record` with pictures from another tool, or `look skip --reason`: `verify`
+then passes and says the screens were **not seen**. CI skips this step.
+
+## Third-party skills
+
+The skill can propose published skills for your stack, for example a design skill for a product without a
+design system. Nothing is installed without your approval, and there is a limit of a few per component.
+
+- **Reviewed before it is proposed.** [packs/skillset.json](packs/skillset.json) lists the ones read at a
+  fixed commit, how much was read, and the public audit result on that date.
+- **Pinned.** `harness/skillset.json` records why each skill is here and the hash of the content you
+  approved. `check` recomputes it offline, in every session and in CI: a changed skill is an error.
+- **Bounded.** A skill can take precedence only over rules about taste (`craft`), never over security,
+  accessibility or testing.
+- **Policed.** By default, agents must ask before running a skill installer.
+
+[references/skillset.md](references/skillset.md) has the whole procedure. A pinned hash proves that the
+content did not change, not that it is good: reading it is still the review.
+
 ## Command reference
 
 Run every command from your project as `node harness/bin/harness.mjs <command>`.
@@ -511,11 +563,14 @@ Run every command from your project as `node harness/bin/harness.mjs <command>`.
 | `status` | Session briefing: plan, last handoff, last verify, git state |
 | `rules-for <path…>` | Rules for those paths. `--full` prints every body; `--id <ID>` prints one rule |
 | `verify` | Definition of Done: check, guards, fixtures, then your lint, typecheck, test and build |
-| `verify --fast` | Skips fixtures, tests and build. Also: `--component <name>`, `--changed`, `--bail`, `--ci` |
+| `verify --fast` | Skips fixtures, tests, build and `look`. Also: `--component <name>`, `--changed`, `--bail`, `--ci` |
 | `guard [path…]` | Run guards. Also: `--staged`, `--changed[=<ref>]`, `--all-findings`, `--strict` |
 | `guard --format sarif --out <file>` | Export findings for code scanning |
 | `check` | Integrity of the harness itself: config, rules, fixtures, budgets, generated files |
 | `eval` | Prove each guard against its fixtures |
+| `look <local url> [/route …]` | Screenshot the running app at a phone and a desktop size. `--steps <file.mjs>` signs in or fills forms first |
+| `look done --notes "<text>"` | Close the look after opening the pictures. Also: `look record <image…>`, `look skip --reason "<text>"` |
+| `skills` | Third-party skills adopted here. Also: `skills scan <name>`, `skills adopt <name> …`, `skills decline <name>` |
 | `sync` | Regenerate agent files after editing rules, skills or config. `--check` only reports drift |
 | `policy <path> [--write]` | Explain a decision about a path |
 | `policy --cmd "<command>"` | Explain a decision about a command. It does not run the command |

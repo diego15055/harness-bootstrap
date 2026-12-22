@@ -68,7 +68,7 @@ user to confirm, correct or discard; do not interrogate.
 | Id | Ask / provoke | Lands in |
 | :--- | :--- | :--- |
 | `core_lifecycle` | The central object and its state machine (e.g. draft → active → done / cancelled / expired). Which transitions are forbidden? | `DOM-01` state machine; project rule for forbidden transitions; transition tests |
-| `business_invariants` | Propose 3–4 real edge cases inferred from the purpose (double booking, late cancellation, quota exhaustion, expiry, approvals, partial failure). Which exact rule holds for each? | one `rules.custom` entry per invariant (`DOM-<AREA>-NN`, MUST, verified by a test glob) |
+| `business_invariants` | Propose 3–4 real edge cases inferred from the purpose (two people taking the last unit, a late change, quota exhaustion, expiry, approvals, partial failure). Which exact rule holds for each? | one `rules.custom` entry per invariant (`DOM-<AREA>-NN`, MUST, verified by a test glob) |
 | `roles_permissions` | Who can do what; what each role must never see or change (public, customer, operator, admin, machine) | authorization matrix in `docs/ARCHITECTURE.md`; `SEC-AUTHZ-*`; negative tests |
 | `scope_boundaries` | What v1 needs to deliver value; what is explicitly out | `brief.scopeIn` / `brief.scopeOut` (enforced by `DOM-04`); ROADMAP |
 | `product_evolution` | Suggest 2–3 high-impact improvements fitting the domain. v1, roadmap, or discard? | `roadmap.next` |
@@ -126,11 +126,11 @@ Load `references/ux-direction.md` first.
 
 | Id | Question | Lands in |
 | :--- | :--- | :--- |
-| `ui_kit` | Existing component kit or design system? Install nothing that exists. | `ux.kit`, `FE-UI-*` |
+| `ui_kit` | Existing design system or kit? If none, choose one: options and trade-offs from `scripts/skillset.mjs`. **Required for a new product.** | `ux.system` or `ux.kit`, `FE-UI-*` |
 | `surfaces` | Authenticated app, public site, or both? | route separation, caching, SEO, PII exposure |
-| `direction` | Propose 1–2 visual directions for the segment (from `ux-direction.md`), with a 5-line preview | `ux.direction`, `ux.tokens`, ADR, `frontend-craft` skill |
+| `direction` | Show two concrete concepts — hex palette, type, phone and desktop layout, signature — and let the user choose (`ux-direction.md` §1). **Required for a new product without a design system.** | `ux.concept`, `ux.tokens`, ADR, `frontend-craft` skill |
 | `critical_journeys` | The 1–2 journeys where the experience must shine first | first plan (walking skeleton); e2e tests |
-| `design_skills` | Design skills already installed in the user's agent to load alongside `frontend-craft` | `ux.loadBefore` |
+| `design_skills` | Third-party skills to adopt, and ones already in the user's agent (`skillset.md`) | `skillset.skills`; `ux.loadBefore` for ones outside the project |
 
 ### Block F · Compliance, AI, tests, team
 
@@ -196,7 +196,8 @@ Apply these mappings, then show the whole plan at gate G1 (see `SKILL.md`).
 | `actors` include third parties calling an API | `flags.publicApi: true` |
 | `llm` | `flags.llm: true`; `stack` of the calling component includes `llm` |
 | `compliance` | `flags.compliance[]` |
-| `direction`, `ui_kit`, `design_skills` | `ux.*` |
+| `direction`, `ui_kit` | `ux.concept` (or `ux.system`), `ux.kit` |
+| `design_skills` and any other approved skill | `skillset.skills` (refused ones: `skillset.declined` with the reason) |
 | `tier` | `project.tier`; `hooks.stopGate` follows unless overridden |
 | a pack rule clearly does not fit | `rules.exclude[]` with the reason recorded in the adoption ADR |
 

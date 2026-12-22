@@ -287,6 +287,87 @@
         }
       }
     },
+    "skillset": {
+      "type": "object",
+      "description": "Third-party skills the user approved. Names found in packs/skillset.json fill in what is left out here.",
+      "additionalProperties": false,
+      "properties": {
+        "skills": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "source": {
+                "type": "string",
+                "description": "owner/repo or git URL."
+              },
+              "commit": {
+                "type": "string",
+                "description": "Exact commit the user is approving."
+              },
+              "hash": {
+                "type": "string",
+                "description": "Expected content hash (skills-lock.json version 2)."
+              },
+              "role": {
+                "enum": [
+                  "visual-direction",
+                  "ui-kit",
+                  "framework",
+                  "language",
+                  "architecture",
+                  "data",
+                  "testing",
+                  "accessibility",
+                  "performance",
+                  "security",
+                  "domain",
+                  "workflow"
+                ]
+              },
+              "why": {
+                "type": "string",
+                "description": "What this project gains from it."
+              },
+              "appliesTo": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Rule scopes, e.g. @component:web."
+              },
+              "loadWhen": {
+                "type": "string",
+                "description": "The moment to load it."
+              },
+              "yields": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Rules that give way to it. Only rules tagged craft may."
+              },
+              "audit": {
+                "type": "string",
+                "description": "Public audit result and its date."
+              },
+              "accept": {
+                "type": "string",
+                "description": "The user's reason for accepting findings of the scan."
+              }
+            }
+          }
+        },
+        "declined": {
+          "type": "object",
+          "description": "Skill name to the user's reason, so that it is not proposed again.",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "hooks": {
       "type": "object",
       "additionalProperties": false,
@@ -412,6 +493,51 @@
             "type": "string"
           },
           "uniqueItems": true
+        },
+        "system": {
+          "type": "string",
+          "description": "Design system or brand the product already has. With it, no concept is needed."
+        },
+        "concept": {
+          "type": "object",
+          "description": "The visual decision the user approved: concrete enough to build from and to disagree with. Required for a new product with a UI unless `system` is set.",
+          "additionalProperties": false,
+          "required": [
+            "palette",
+            "type",
+            "layout",
+            "signature"
+          ],
+          "properties": {
+            "subject": {
+              "type": "string",
+              "description": "The product's world: its people, objects and words."
+            },
+            "palette": {
+              "type": "object",
+              "description": "Role name to hex value, at least 4.",
+              "additionalProperties": {
+                "type": "string",
+                "pattern": "^#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+              }
+            },
+            "type": {
+              "type": "string",
+              "description": "Typefaces and what each is for."
+            },
+            "layout": {
+              "type": "string",
+              "description": "How the main screen is organized on a phone and on a desktop."
+            },
+            "signature": {
+              "type": "string",
+              "description": "The one element people would remember this product by."
+            },
+            "rejected": {
+              "type": "string",
+              "description": "The default this concept replaces, and why it did not fit."
+            }
+          }
         }
       }
     },

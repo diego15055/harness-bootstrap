@@ -24,7 +24,8 @@ reports within 5 business days and to agree on a disclosure date with you.
   runs a denied command, while the policy allows it: through quoting, expansions, globs, `cd`,
   global options, wrappers, inline code, search filters or agent-specific payload shapes.
 - **Supply chain:** anything that would make the engine fetch or execute remote code. It must never
-  do either.
+  do either. Also: a changed or unapproved third-party skill that `harness check` accepts or `sync`
+  copies to an agent; a page that makes `harness look` reach a host other than this machine.
 
 ## Out of scope
 
@@ -46,6 +47,12 @@ reports within 5 business days and to agree on a disclosure date with you.
 ## Design commitments
 
 - Zero runtime dependencies, no network access, no telemetry.
+- `harness look` starts a browser that is already installed, with a throwaway profile, and only for
+  loopback addresses. The browser is told to resolve no other host and is driven over a pipe, not a port.
+  Some containers forbid the browser's own sandbox; there it starts without it, still for local pages only.
+  `--steps <file>` runs a script from the project, like `npm test` does.
+- Third-party skills are never fetched by the engine. The user approves each one, the public `skills` CLI
+  installs it at a fixed commit, and `harness check` compares its content with what was approved.
 - Pre-tool hooks fail closed: if the engine cannot decide, the action is denied with an explanation
   (default at `commercial` and `critical` tiers; `hooks.failClosed` in `harness/config.json`).
 - CI runs the same engine as the hooks and is the gate that cannot be skipped locally.

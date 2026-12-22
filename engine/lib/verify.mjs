@@ -3,7 +3,7 @@ import { c, changedFiles, isGitRepo, treeFingerprint } from "./util.mjs";
 import { componentFor } from "./config.mjs";
 import { writeLastVerify } from "./state.mjs";
 
-const BUILTIN_STEPS = new Set(["check", "guard", "eval"]);
+const BUILTIN_STEPS = new Set(["check", "guard", "eval", "look"]);
 
 function runShell(command, cwd, timeoutSec) {
   return new Promise((resolve) => {

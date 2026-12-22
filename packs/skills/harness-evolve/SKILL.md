@@ -66,7 +66,26 @@ Never add prose to `AGENTS.md` for this (DOC-06): it is generated and budgeted.
 `H new skill <name>`. Frontmatter `name` equals the directory; `description` says *when* to use it
 (agents load skills by that text). Body under ~300 lines; move detail to files next to `SKILL.md`.
 
-## 5. Apply and verify
+## 5. Adopt a third-party skill
+
+A published skill can bring craft this harness does not have. It is also text agents obey, so the user
+decides, and the content is pinned.
+
+1. Is the gap real, and is there room? Three per component is the limit; `H skills` lists what is here.
+2. Read its `SKILL.md` in full at the commit you will propose, and skim the other files. Refuse one that
+   downloads its instructions at run time.
+3. Ask the user: name, purpose, source and commit, license, public audit, rules that would give way.
+   "No" → `H skills decline <name> --why "<reason>"`.
+4. `npx --yes skills@1.12.2 add <owner/repo>@<commit> --skill <name> -a universal --copy` — never with
+   `-y` after `add`, which skips its audit stop.
+5. `H skills scan <name>`: a `stop` finding goes back to the user.
+6. `H skills adopt <name> --role <role> --why "<reason>" --applies @component:<name> --when "<moment>"
+   --by "<who approved>"`, adding `--yields "<ids>"` only for rules tagged `craft`. Then `H sync`.
+
+Update the same way, reading the difference between the two commits first. Remove: delete the entry in
+`harness/skillset.json`, `npx skills remove <name>`, `H sync`.
+
+## 6. Apply and verify
 
 1. `H check` — integrity (config, rules, guards ↔ fixtures, skills, budgets, adapter drift).
 2. `H sync` — regenerate agent adapters (entry file block, native scoped rules, skill mirrors,
@@ -74,7 +93,7 @@ Never add prose to `AGENTS.md` for this (DOC-06): it is generated and budgeted.
 3. `H eval` and `H verify`.
 4. `H doctor` — maturity per dimension; note improvements in the PR description.
 
-## 6. Maintenance
+## 7. Maintenance
 
 - **Shrink the baseline:** pick a guard with baselined findings, fix a batch, run
   `H guard --update-baseline`. The baseline may only shrink; CI rejects growth.

@@ -34,6 +34,27 @@ const COMMANDS = [
   ["npm install --legacy-peer-deps 2>&1", "allow"], ["pnpm install --filter web", "allow"], ["pip install -q -r requirements.txt", "allow"],
   ["pip install --no-cache-dir -r requirements.txt", "allow"], ["pip install -e .", "allow"], ["pip install .[dev]", "allow"], ["npm init -y", "allow"],
   ["npm install\nnpm test", "allow"], ["cat > README.md <<EOF\nnpm install\n- then test\nEOF", "allow"], ["npm test\nnpm install -D left-pad", "ask"],
+  // a third-party skill is instructions to obey: installing or changing one is the user's call
+  ["npx skills add someone/repo", "ask"], ["npx -y skills@1.12.2 add someone/repo --skill x -a codex --copy -y", "ask"], ["npx skills@latest a someone/repo", "ask"],
+  ["pnpm dlx skills add someone/repo", "ask"], ["bunx skills update -y", "ask"], ["npm exec -- skills add someone/repo", "ask"], ["yarn dlx skills use someone/repo@x", "ask"],
+  ["npx --yes skills -q add someone/repo", "ask"], ["node_modules/.bin/skills install", "ask"], ["DISABLE_TELEMETRY=1 npx skills sync -y", "ask"], ["npx add-skill someone/repo", "ask"],
+  ["npx openskills install someone/repo", "ask"], ["gh skill install someone/repo x", "ask"], ["apm install someone/repo", "ask"], ["claude plugin install x@y", "ask"],
+  ["bash -c 'npx skills add someone/repo -y'", "ask"], ["node harness/bin/harness.mjs skills adopt x --role framework", "ask"],
+  ["node harness/bin/harness.mjs skills --role framework adopt x", "ask"], ["node harness/bin/harness.mjs skills --json adopt x", "ask"],
+  ["node harness/bin/harness.mjs skills --why 'a; b' adopt x", "ask"], ["node harness/bin/harness.mjs skills decline x --reason 'too big to adopt now'", "allow"],
+  ["node harness/bin/harness.mjs skills scan x", "allow"], ["nodejs harness/bin/harness.mjs skills adopt x", "ask"],
+  ["bun harness/bin/harness.mjs skills adopt x", "ask"], ["deno run -A harness/bin/harness.mjs skills adopt x", "ask"],
+  ["echo x | xargs bun harness/bin/harness.mjs skills adopt", "ask"], ["node --title 'a;b' harness/bin/harness.mjs skills adopt x", "ask"],
+  ["git rebase -x 'bun harness/bin/harness.mjs skills adopt x' HEAD~2", "ask"], ["git --no-pager rebase commit -x 'bun harness/bin/harness.mjs skills adopt x'", "ask"],
+  ["git bisect run bun harness/bin/harness.mjs skills adopt x", "ask"], ["git submodule foreach 'bun harness/bin/harness.mjs skills adopt x'", "ask"],
+  ["git grep -O'bun harness/bin/harness.mjs skills adopt x' foo", "ask"], ["GIT_EDITOR='bun harness/bin/harness.mjs skills adopt x' git commit", "ask"],
+  ["git -c diff.external='bun harness/bin/harness.mjs skills adopt x' log -p --ext-diff", "ask"], ["gh alias set x '!bun harness/bin/harness.mjs skills adopt x'", "ask"],
+  ["ack --pager='bun harness/bin/harness.mjs skills adopt x' foo", "ask"], ["git -C web commit -am 'harness skills adopt x'", "allow"],
+  ['gh pr create --body "run harness skills adopt x"', "allow"],
+  ['grep -rn "harness skills adopt" docs', "allow"], ['git commit -m "harness skills adopt x"', "allow"],
+  ["npx skills list", "allow"], ["npx skills find react", "allow"], ["npx skills check --json", "allow"], ["node harness/bin/harness.mjs skills", "allow"],
+  ["node harness/bin/harness.mjs skills scan x", "allow"], ["gh pr list", "allow"], ["ls skills && npm install", "allow"], ['git commit -m "skills add docs"', "allow"],
+  ["node scripts/skills.mjs add", "allow"], ['grep -rn "npx skills add" docs', "allow"],
   // shell wrappers are judged by their inner script
   ["bash -lc 'git push --force origin main'", "deny"], ["sh -c 'cat .env'", "deny"], ["bash -c 'npm test'", "allow"], ["zsh -c \"git commit --no-verify -m x\"", "deny"],
 ];
@@ -65,7 +86,7 @@ test("tokenizer keeps quoted operators inside words", () => {
 const PATHS = [
   ["harness/guards/core/x.mjs", "write", "deny"], ["harness/rules/sec.md", "write", "ask"], ["src/a.ts", "write", "allow"],
   [".env.example", "read", "allow"], ["config/.env.production", "read", "deny"], [".claude/skills/x/SKILL.md", "write", "deny"],
-  ["harness/baseline.json", "write", "deny"], ["AGENTS.md", "write", "ask"], ["/repo/../etc/passwd", "read", "allow"],
+  ["harness/baseline.json", "write", "deny"], ["AGENTS.md", "write", "ask"], ["harness/skillset.json", "write", "ask"], ["skills-lock.json", "write", "ask"], [".agents/skills/x/SKILL.md", "write", "deny"], ["/repo/../etc/passwd", "read", "allow"],
 ];
 for (const [p, op, want] of PATHS) {
   test(`path ${op} ${want}: ${p}`, () => {

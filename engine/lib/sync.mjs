@@ -8,6 +8,7 @@ import { resolveScope } from "./config.mjs";
 import { renderRule, LEVELS } from "./rules.mjs";
 import { loadSkills, listTree } from "./skills.mjs";
 import { loadPolicy } from "./policy.mjs";
+import { SKILL_STORE, verifiedSkills, skillFiles, annotateYields, componentsOf } from "./skillset.mjs";
 
 export const BEGIN = "<!-- harness:begin";
 export const END = "<!-- harness:end -->";
@@ -73,11 +74,17 @@ export function renderEntryBlock(ctx, rules, skills) {
     if (workflow.length) lines.push(`- Agent workflow — summarized in the session loop and hard limits: ${compressIds(workflow.map((r) => r.id))}`);
     lines.push("");
   }
+  const adopted = verifiedSkills(ctx);
+  if (adopted.length) {
+    lines.push("## Adopted skills — load the matching one before the work, not after");
+    for (const s of adopted) lines.push(`- **${s.name}** (${s.role}${componentsOf(s, config).length ? ` · ${componentsOf(s, config).join(", ")}` : ""}) — ${s.loadWhen}`);
+    lines.push("");
+  }
   lines.push("## Hard limits (enforced by hooks, git hooks and CI — not optional)");
   lines.push("- Never read secrets (`.env*`, keys, credentials) or print them; reference variable names only.");
   lines.push(`- Never edit the harness engine/policy (\`${h}/bin|lib|guards|evals|policy\`), \`${h}/baseline.json\`, git hooks or agent hook settings.`);
   lines.push("- Never bypass checks (`--no-verify`, skipping/focusing tests, disabling guards) or force-push.");
-  lines.push("- Ask the user before: `git push`, adding dependencies, editing rules/skills/ADRs/CI, infra or data mutations.", "");
+  lines.push("- Ask the user before: `git push`, adding dependencies or third-party skills, editing rules/skills/ADRs/CI, infra or data mutations.", "");
   lines.push("## Map");
   lines.push("- Brief `docs/PROJECT-BRIEF.md` · Architecture `docs/ARCHITECTURE.md` · Decisions `docs/adr/` · Plans `docs/plans/`");
   lines.push(`- Rules \`${h}/rules/\` · Guards \`${h}/guards/\` · Skills \`${h}/skills/\`${skills.length ? ` (${skills.map((s) => s.name).join(", ")})` : ""}`);
@@ -125,6 +132,7 @@ export function buildArtifacts(ctx, rules) {
   const { config } = ctx;
   const agents = enabledAgents(ctx);
   const { skills } = loadSkills(ctx);
+  annotateYields(rules, ctx);
   const out = [];
   const entry = config.agents?.entry || "AGENTS.md";
 
@@ -144,6 +152,19 @@ export function buildArtifacts(ctx, rules) {
   for (const dir of mirrors) {
     for (const s of skills) {
       for (const f of listTree(s.dir)) {
+        const content = fs.readFileSync(path.join(s.dir, f));
+        out.push({ path: `${dir}/${s.name}/${f}`, whole: true, binary: true, desired: () => content });
+      }
+    }
+  }
+
+  // third-party skills live in one place, where their hash is checked; other agents get a mirror
+  const own = new Set(skills.map((s) => s.name));
+  const external = verifiedSkills(ctx).filter((s) => !own.has(s.name));
+  for (const dir of mirrors) {
+    if (dir === SKILL_STORE) continue;
+    for (const s of external) {
+      for (const f of skillFiles(s.dir).files) { // what the hash covers, nothing else
         const content = fs.readFileSync(path.join(s.dir, f));
         out.push({ path: `${dir}/${s.name}/${f}`, whole: true, binary: true, desired: () => content });
       }

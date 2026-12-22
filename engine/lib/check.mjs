@@ -8,6 +8,7 @@ import { loadSkills } from "./skills.mjs";
 import { loadPolicy } from "./policy.mjs";
 import { runSync } from "./sync.mjs";
 import { langOf } from "./scan.mjs";
+import { checkSkillset } from "./skillset.mjs";
 
 export function fixtureDir(ctx, guard) {
   return path.join(ctx.harnessDir, "evals", guard.core ? "core" : "", guard.id);
@@ -100,6 +101,9 @@ export async function runCheck(ctx, { skipSync = false } = {}) {
   const v = validateRules(rules, ctx, { guards: new Set(guards.keys()), skills: new Set(skills.map((s) => s.name)) });
   for (const e of v.errors) push(errors, `${e.file}:${e.line}`, e.message);
   for (const w of v.warnings) push(warnings, `${w.file}:${w.line}`, w.message);
+  const adopted = checkSkillset(ctx, rules, skills.map((s) => s.name));
+  for (const e of adopted.errors) push(errors, e.file, e.message);
+  for (const w of adopted.warnings) push(warnings, w.file, w.message);
   const disabledRefs = new Set();
   const active = new Set(enabledGuards(guards, ctx.config).map((g) => g.id));
   for (const r of rules) for (const vv of r.verify) if (vv.startsWith("guard:") && !active.has(vv.slice(6))) disabledRefs.add(`${r.id}→${vv.slice(6)}`);
@@ -132,5 +136,5 @@ export async function runCheck(ctx, { skipSync = false } = {}) {
       push(errors, "sync", `agent adapters out of date (${[...drift.changed, ...drift.removed].slice(0, 6).join(", ")}${drift.changed.length + drift.removed.length > 6 ? " …" : ""}) — run \`harness sync\``);
     }
   }
-  return { ok: errors.length === 0, errors, warnings, counts: { rules: rules.length, guards: guards.size, skills: skills.length } };
+  return { ok: errors.length === 0, errors, warnings, counts: { rules: rules.length, guards: guards.size, skills: skills.length, adopted: adopted.count } };
 }

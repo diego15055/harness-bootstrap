@@ -49,7 +49,7 @@ Classification: public · internal · confidential · personal · sensitive (spe
 
 Business rules that must always hold (each becomes a `DOM-*` rule with a test):
 
-- TODO(harness): e.g. "A booking slot is held by at most one confirmed booking."
+- TODO(harness): e.g. "A repair starts only after the customer approves its quote."
 
 ## Decisions
 

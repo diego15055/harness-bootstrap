@@ -1,0 +1,78 @@
+{
+  "$comment": "Third-party skills and UI kits the bootstrap may propose. A skill is listed under `skills` only after it was reviewed here at the pinned commit (`read` says how far); `hash` is its content hash (skills-lock.json version 2). Nothing is copied into this repository: the user's project installs it, after approval. `audit` is a dated snapshot of the public audits on skills.sh; check it again before proposing. `when` uses the same syntax as rules.",
+  "cli": { "package": "skills", "version": "1.12.2", "node": ">=22.20.0", "agent": "universal" },
+  "skills": [
+    {
+      "name": "frontend-design",
+      "source": "anthropics/skills",
+      "commit": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+      "hash": "83485963700bcf11d5bf78118facb301676b69d918fee2e45a95e7f1a2840f6c",
+      "license": "Apache-2.0",
+      "role": "visual-direction",
+      "when": "archetype:web-frontend|archetype:desktop-app",
+      "unless": "design-system",
+      "why": "The product has no design system: it needs a visual identity of its own instead of default-looking screens",
+      "loadWhen": "before designing or reshaping any screen, and again when critiquing its screenshots",
+      "yields": ["FE-CRAFT-*"],
+      "audit": "Gen safe · Socket safe · Snyk low (skills.sh, 2026-12-22)",
+      "read": "2026-12-22: all of it. Its examples lean toward marketing pages; for product screens apply the process (plan, critique, build, look) and skip the hero advice."
+    },
+    {
+      "name": "vercel-react-best-practices",
+      "source": "vercel-labs/agent-skills",
+      "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+      "hash": "5b2570ca07db182833ba721f0f2c4482370a91a2d4b494050c3388fb8efe6a05",
+      "license": "MIT",
+      "role": "framework",
+      "when": "stack:react|stack:next",
+      "why": "React data fetching, re-render and bundle mistakes are cheap to avoid while writing and expensive to find later",
+      "loadWhen": "before writing or refactoring React components, data fetching or bundle setup",
+      "audit": "Gen safe · Socket safe · Snyk low (skills.sh, 2026-12-22)",
+      "read": "2026-12-22: SKILL.md in full; the rule files were scanned, not read one by one. About one rule in seven is specific to Next.js."
+    }
+  ],
+  "notProposed": [
+    { "name": "shadcn", "source": "shadcn-ui/ui", "reason": "Socket critical, Snyk medium (skills.sh, 2026-12-22). The component kit itself does not need the skill." },
+    { "name": "playwright-cli", "source": "microsoft/playwright-cli", "reason": "Snyk high (skills.sh, 2026-12-22). `harness look` covers the need." },
+    { "name": "webapp-testing", "source": "anthropics/skills", "reason": "Socket critical, Snyk medium (skills.sh, 2026-12-22)." },
+    { "name": "security-audit", "source": "cloudflare/security-audit-skill", "reason": "Socket critical, Snyk high (skills.sh, 2026-12-22). Security tooling often trips scanners: read it before deciding." },
+    { "name": "security-review", "source": "getsentry/skills", "reason": "Socket critical, Snyk high (skills.sh, 2026-12-22). It also has the name of a harness skill: it would need --rename." }
+  ],
+  "kits": [
+    {
+      "id": "shadcn/ui",
+      "when": "stack:react|stack:next",
+      "chooseWhen": "The product needs its own look and the team accepts Tailwind CSS",
+      "gives": "Accessible components copied into the repository, so every detail can change",
+      "costs": "Updates are manual. Left untouched it looks like every other shadcn site: retheme tokens, type and radius first"
+    },
+    {
+      "id": "MUI",
+      "when": "stack:react|stack:next",
+      "chooseWhen": "Dense business screens: data grid, date ranges, many form controls",
+      "gives": "The widest set of ready components, with theming and a mature data grid",
+      "costs": "Looks like Material until rethemed; larger bundle; some grid and date features are paid"
+    },
+    {
+      "id": "Mantine",
+      "when": "stack:react|stack:next",
+      "chooseWhen": "A small team needs many widgets quickly, without Tailwind",
+      "gives": "Components, hooks, forms, dates and notifications from one place, styled with CSS",
+      "costs": "A recognizable default look; theme it before the first screen"
+    },
+    {
+      "id": "React Aria Components",
+      "when": "stack:react|stack:next",
+      "chooseWhen": "A strong visual identity with hard interactions: calendars, comboboxes, drag and drop",
+      "gives": "Unstyled behavior with careful accessibility and localized dates",
+      "costs": "All styling is yours: slower to the first screen"
+    },
+    {
+      "id": "own components",
+      "when": "stack:react|stack:next",
+      "chooseWhen": "A handful of screens whose controls the browser already has",
+      "gives": "No dependency and no default look to fight",
+      "costs": "Native date and select inputs look different per platform; dialogs, menus and calendars are easy to get wrong"
+    }
+  ]
+}

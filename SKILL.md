@@ -85,7 +85,8 @@ invariants → UX (only with a UI) → compliance, AI, tests, agents, languages.
 - Use your structured-question tool if you have one; otherwise numbered menus (format in the reference).
 - Recommended option first. Unanswered → recommended default, recorded as `origin: "assumed"`.
 - Load `references/architecture-patterns.md` for topology, internal pattern, BFF and layer templates.
-- Load `references/ux-direction.md` only if a component has a UI archetype.
+- Load `references/ux-direction.md` only if a component has a UI archetype. A new product with a screen
+  leaves this phase with a component kit and a concrete visual concept the user chose, not a mood.
 - Aim for ≤ 6 rounds; a prototype needs 3.
 
 ## Phase 1B · Discover (brownfield)
@@ -115,7 +116,10 @@ Write `plan.json` (schema: `schemas/plan.schema.json`; example: `tests/fixtures/
 in the scratch directory. Mapping from answers to fields: `references/interview.md` §6.
 
 - One `rules.custom` entry per business invariant: MUST, scoped to the owning component, verified by a
-  named test glob (`test:**/*.booking.test.*`) or a guard.
+  named test glob (`test:**/*.quote.test.*`) or a guard.
+- **Third-party skills and UI kit.** `node "$SKILL_DIR/scripts/skillset.mjs" --plan "$TMP/plan.json"`
+  lists reviewed skills that fit the stack, the UI kits to choose from, and the roles without a pick.
+  Load `references/skillset.md` before proposing one. Few: one to three per component.
 - `rules.exclude` only with a reason the user accepts; it goes into the adoption ADR.
 - From `commercial` up, every component of a layered archetype (server, worker, UI, CLI, pipeline,
   model, game) gets `layers` from the architecture-patterns templates, or from `suggestedLayers` in
@@ -133,6 +137,9 @@ Show the user, in their language, in one message:
 - components (path, archetype, stack, dependsOn, layers) and the tier, with one line on what the
   tier implies (`interview.md` §5);
 - flags and the rule packs they activate, rule counts by pack and level, guards, skills;
+- third-party skills proposed: what each is for, source and commit, license, audit, what you read of it,
+  and which rules give way to it — installing them is its own yes;
+- the UI kit and the visual concept (colors as swatches if you can draw them);
 - agents that will get adapters; CI provider; git hooks;
 - files to be **created**, files **kept** (already exist), anything **moved** (legacy);
 - every `assumed` answer, as a list they can overturn in one reply;
@@ -141,6 +148,9 @@ Show the user, in their language, in one message:
 Proceed only on an explicit yes. Changes → update the plan, re-run the dry run, show the delta.
 
 ## Phase 3 · Scaffold
+
+Install the approved third-party skills first, with the commands `skillset.mjs` printed; the scaffold
+verifies their content and records them in `harness/skillset.json`. It stops if one is missing.
 
 ```bash
 node "$SKILL_DIR/scripts/scaffold.mjs" --plan "$TMP/plan.json" --root .            # greenfield/brownfield
@@ -181,6 +191,9 @@ node harness/bin/harness.mjs rules-for <a real path in the main component>
 node harness/bin/harness.mjs verify --fast  # what pre-push runs
 node harness/bin/harness.mjs doctor         # maturity per dimension, with the next fix for each
 ```
+
+With a UI, also check that `node harness/bin/harness.mjs look <any local url>` finds a browser: from now
+on `verify` waits until changed screens were seen. If it finds none, give the user the options it prints.
 
 All must pass except `verify` steps whose component commands do not exist yet (doctor lists them).
 
@@ -232,6 +245,7 @@ areas where a guard is feasible. Load `references/anti-patterns.md` to name what
 | Rules | `harness/rules/*.md` | atomic `ID · MUST/SHOULD/MAY · title` + scope + verify; served by `rules-for <path>` |
 | Guards | `harness/guards/` + `harness/evals/` | deterministic scanners with fixtures; baseline ratchet; SARIF |
 | Policy | `harness/policy/{paths,commands}.json` | protected paths and commands for agent hooks |
+| Adopted skills | `.agents/skills/` + `harness/skillset.json` | third-party skills the user approved: why, where, when, reviewed commit and content hash |
 | Skills | `harness/skills/*/SKILL.md` | procedures: feature workflow, handoff, ADRs, harness evolution, security/privacy review, backend/frontend craft |
 | Hooks | per agent (`sync`) + `.githooks/` | pre-tool deny/ask, post-edit guards, session briefing, stop gate; pre-commit, pre-push |
 | CI | `.github/workflows/harness.yml` or `.gitlab-ci.yml` job | `verify --ci`, pinned actions, least privilege |
@@ -246,6 +260,7 @@ The contract for all of it: `references/harness-spec.md`.
 | `references/interview.md` | greenfield phase 1; brownfield gaps |
 | `references/architecture-patterns.md` | choosing topology, internal pattern, layers, BFF, per-archetype boundaries |
 | `references/ux-direction.md` | a component has a UI archetype |
+| `references/skillset.md` | proposing, installing, recording, updating a third-party skill; UI kits |
 | `references/harness-spec.md` | the contract: layout, config, rule format, guards, policy, CLI |
 | `references/agent-adapters.md` | what each agent receives; adding an agent; hook troubleshooting |
 | `references/anti-patterns.md` | audits; explaining why the harness is shaped this way |
@@ -259,8 +274,9 @@ engine/             the harness engine copied into projects (CLI, lib, core guar
 packs/rules/        rule packs (core, security, backend, frontend, infra, domain-invariants, ai-llm, compliance, …)
 packs/skills/       project skills installed by tier/flags (manifest.json)
 packs/guards.json   guard selection by tier/flags
+packs/skillset.json third-party skills read at a pinned commit, and UI kits
 templates/          docs, CI, git hooks, harness README
-scripts/            detect.mjs (read-only inventory, plan draft) · scaffold.mjs (install, upgrade)
+scripts/            detect.mjs (read-only inventory, plan draft) · skillset.mjs (skills and kits that fit) · scaffold.mjs (install, upgrade)
 schemas/            plan.schema.json
 references/         loaded on demand (table above)
 tests/              node --test suites (unit + end-to-end)

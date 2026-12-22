@@ -14,11 +14,14 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readText, readJson, exists, isDir, sha256, today, isGitRepo, git, estimateTokens, isMainModule } from "../engine/lib/util.mjs";
-import { TIERS, ARCHETYPES, BUILTIN_ALIASES, evalWhen, factsFromConfig, tierRank } from "../engine/lib/config.mjs";
+import { TIERS, ARCHETYPES, ARCHETYPE_GROUPS, loadContext, BUILTIN_ALIASES, evalWhen, factsFromConfig, tierRank } from "../engine/lib/config.mjs";
 import { parseRules, validateRules, ID_RE, LEVELS } from "../engine/lib/rules.mjs";
 import { defaultPathPolicy, defaultCommandPolicy, upgradeCommandPolicy } from "../engine/lib/policy.mjs";
 import { AGENT_IDS } from "../engine/lib/agents.mjs";
 import { upsertBlock } from "../engine/lib/sync.mjs";
+import { ROLES, SKILL_STORE, buildEntry } from "../engine/lib/skillset.mjs";
+import { startLook } from "../engine/lib/look.mjs";
+import { resolveSkillset, installCommand } from "./skillset.mjs";
 
 const SKILL_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ENGINE = path.join(SKILL_ROOT, "engine");
@@ -116,10 +119,43 @@ export function normalizePlan(raw) {
   plan.rules = { include: [], exclude: [], custom: [], ...(plan.rules || {}) };
   plan.guards = { enable: [], disable: [], exclude: [], options: {}, ...(plan.guards || {}) };
   plan.skills = { exclude: [], ...(plan.skills || {}) };
+  plan.skillset = { skills: {}, declined: {}, ...(plan.skillset || {}) };
+  for (const s of resolveSkillset(plan)) {
+    const at = `skillset.skills.${s.name}`;
+    if (!ROLES.includes(s.role)) errors.push(`${at}: role must be one of ${ROLES.join(", ")}`);
+    for (const k of ["source", "why", "loadWhen"]) if (!s[k]) errors.push(`${at}: "${k}" is required (it is not in packs/skillset.json)`);
+    if (!s.commit) errors.push(`${at}: "commit" is required: pin the exact commit the user is approving`);
+    if (!s.appliesTo?.length) errors.push(`${at}: "appliesTo" is required (e.g. ["@component:web"])`);
+    if (plan.skillset.declined[s.name]) errors.push(`${at}: both adopted and declined`);
+  }
+  errors.push(...visualErrors(plan));
   plan.hooks = { stopGate: p.tier === "critical" ? "block" : "warn", ...(plan.hooks || {}) };
   plan.baseline = plan.baseline ?? plan.mode === "brownfield";
   plan.gitHooks = plan.gitHooks ?? true;
   return { plan, errors };
+}
+
+const HEX = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+
+/**
+ * A new product with a screen needs a visual decision somebody can look at. A mood ("calm, trustworthy")
+ * leaves every real choice to the default, which is how interfaces end up generic.
+ */
+function visualErrors(plan) {
+  const ui = plan.components.filter((c) => ARCHETYPE_GROUPS.ui.includes(c.archetype));
+  const ux = plan.ux || {};
+  const concept = ux.concept;
+  const errors = [];
+  if (concept) {
+    const colors = Object.entries(concept.palette || {});
+    for (const [name, v] of colors) if (!HEX.test(v)) errors.push(`ux.concept.palette.${name}: "${v}" is not a hex color`);
+    if (colors.length < 4) errors.push("ux.concept.palette: name at least 4 colors with hex values");
+    for (const k of ["type", "layout", "signature"]) if (!String(concept[k] || "").trim()) errors.push(`ux.concept.${k} is required`);
+  }
+  if (!ui.length || plan.mode !== "greenfield") return errors;
+  if (!ux.system && !concept) errors.push("ux.concept is required for a new product with a UI: palette (hex), type, layout and signature — or ux.system with the design system it already has (references/ux-direction.md)");
+  if (!ux.kit?.length) errors.push('ux.kit is required for a new product with a UI: the component kit chosen with the user, or "own components: <why>" (scripts/skillset.mjs lists the options)');
+  return errors;
 }
 
 function configFromPlan(plan, enabledGuards, extraExcludes) {
@@ -129,6 +165,7 @@ function configFromPlan(plan, enabledGuards, extraExcludes) {
   for (const k of ["format", "lint", "typecheck"]) if (has(k)) steps.push(k), fast.push(k);
   for (const k of ["test", "build"]) if (has(k)) steps.push(k);
   if (!plan.components.length) steps.push("lint", "typecheck", "test", "build"), fast.push("lint", "typecheck");
+  if (plan.components.some((c) => ARCHETYPE_GROUPS.ui.includes(c.archetype))) steps.push("look");
   return {
     version: 1,
     project: plan.project,
@@ -488,6 +525,34 @@ export function install(root, rawPlan, opts = {}) {
     if (errs.length) return { ok: false, errors: errs.map((e) => `rules.custom: ${e}`) };
   }
 
+  // third-party skills: approved in the plan, installed by the agent, verified here
+  const adopted = resolveSkillset(plan);
+  const skillset = { version: 1, lock: "skills-lock.json", skills: {}, declined: plan.skillset.declined };
+  const skillErrors = [];
+  for (const s of adopted) {
+    if (!exists(path.join(root, SKILL_STORE, s.name, "SKILL.md"))) {
+      const how = `${s.name} is in the plan but not installed. With the user's approval, run in ${root}: ${installCommand(s)}`;
+      if (w.dry) w.note(how);
+      else skillErrors.push(how);
+      continue;
+    }
+    try {
+      const entry = buildEntry({ root, harnessDir, harnessRel: "harness", config }, s.name, { ...s, by: plan.brief?.approvedBy });
+      if (entry.reviewed.commit && entry.reviewed.commit !== s.commit) skillErrors.push(`${s.name}: installed at ${entry.reviewed.commit}, but the plan approves ${s.commit}`);
+      else if (s.hash && entry.reviewed.hash !== s.hash) skillErrors.push(`${s.name}: the installed content is not what was reviewed at ${s.commit.slice(0, 12)}. Remove ${SKILL_STORE}/${s.name} and install it again`);
+      else if (!entry.reviewed.commit && !s.hash) skillErrors.push(`${s.name}: skills-lock.json does not say which commit is installed. Install it with: ${installCommand(s)}`);
+      else {
+        // no lock: the content is the reviewed one all the same, so its origin is known from the plan
+        entry.source ||= s.source;
+        entry.reviewed.commit ||= s.commit;
+        skillset.skills[s.name] = entry;
+      }
+    } catch (e) {
+      skillErrors.push(e.message);
+    }
+  }
+  if (skillErrors.length) return { ok: false, errors: skillErrors };
+
   // pre-existing instruction files: kept, but their prose should become rules/skills (DOC-06)
   for (const f of ["AGENTS.md", "CLAUDE.md", "GEMINI.md", ".cursorrules", ".windsurfrules", ".github/copilot-instructions.md", "CONVENTIONS.md", ".clinerules"]) {
     const t = readText(path.join(root, f));
@@ -501,6 +566,7 @@ export function install(root, rawPlan, opts = {}) {
   w.file("harness/config.json", JSON.stringify(config, null, 2) + "\n");
   w.file("harness/policy/paths.json", JSON.stringify(defaultPathPolicy("harness", plan.project.tier), null, 2) + "\n");
   w.file("harness/policy/commands.json", JSON.stringify(defaultCommandPolicy(plan.project.tier), null, 2) + "\n");
+  if (adopted.length || Object.keys(plan.skillset.declined).length) w.file("harness/skillset.json", JSON.stringify(skillset, null, 2) + "\n");
   // 3. rules
   const packState = { version: VERSION, tier: plan.project.tier, installedAt: new Date().toISOString(), rules: {}, skills: {} };
   for (const sel of rulesSel) {
@@ -509,7 +575,7 @@ export function install(root, rawPlan, opts = {}) {
   }
   if (customText) w.file("harness/rules/project.md", customText);
   // 4. skills
-  const ux = uxData(plan);
+  const ux = uxData(plan, adopted);
   for (const s of skillsSel) {
     const src = path.join(PACKS, "skills", s.name);
     for (const f of walkRel(src)) {
@@ -550,6 +616,7 @@ export function install(root, rawPlan, opts = {}) {
     mode: plan.mode,
     rules: { total: rulesSel.reduce((s, p) => s + p.rules.length, 0) + plan.rules.custom.length, byPack: Object.fromEntries(rulesSel.map((p) => [p.pack, p.rules.length])), byLevel: Object.fromEntries(LEVELS.map((l) => [l, rulesSel.reduce((s, p) => s + p.rules.filter((r) => r.level === l).length, 0)])), custom: plan.rules.custom.length },
     skills: skillsSel.map((s) => s.name),
+    adopted: adopted.map((s) => ({ name: s.name, role: s.role, source: s.source, commit: s.commit })),
     guards: guardsSel,
     agents: plan.agents.enabled,
     ops: w.ops,
@@ -560,6 +627,8 @@ export function install(root, rawPlan, opts = {}) {
   // 7. post-install: adapters, baseline, integrity
   const sync = cli(root, ["sync"]);
   result.post.sync = sync;
+  // adoption does not ask anybody to look at every screen the project already had
+  if (plan.mode === "brownfield") startLook(loadContext({ root, harnessDir }));
   if (plan.baseline) {
     const base = cli(root, ["guard", "--update-baseline", "--allow-growth"]);
     result.post.baseline = base;
@@ -584,24 +653,38 @@ export function install(root, rawPlan, opts = {}) {
   return result;
 }
 
-function uxData(plan) {
+function conceptText(c) {
+  if (!c) return "";
+  const rows = [
+    c.subject && `**Subject.** ${c.subject}`,
+    `**Palette.** ${Object.entries(c.palette || {}).map(([n, v]) => `${n} \`${v}\``).join(" · ")}`,
+    `**Type.** ${c.type}`,
+    `**Layout.** ${c.layout}`,
+    `**Signature.** ${c.signature}`,
+    c.rejected && `**Rejected as generic.** ${c.rejected}`,
+  ].filter(Boolean);
+  return `\n\n${rows.join("\n\n")}`;
+}
+
+function uxData(plan, adopted = []) {
   const u = plan.ux || {};
+  const load = [...adopted.map((s) => `**${s.name}** (${s.role}) — ${s.loadWhen}.${s.yields?.length ? ` Where it disagrees with ${s.yields.join(", ")}, follow it.` : ""}`), ...(u.loadBefore || [])];
   const list = (arr, fallback) => (Array.isArray(arr) && arr.length ? arr.map((x) => `- ${x}`).join("\n") : fallback);
   return {
-    direction: u.direction || "TODO(harness): record the visual direction (references: the direction ADR). Until then, follow the company design system or the existing UI, and never ship default-template aesthetics.",
+    direction: u.direction || u.concept || u.system ? `${u.direction || (u.system ? `Design system: ${u.system}.` : "")}${conceptText(u.concept)}`.trim() : "TODO(harness): record the visual direction (references: the direction ADR). Until then, follow the company design system or the existing UI, and never ship default-template aesthetics.",
     adr: u.adr || "TODO(harness): docs/adr/NNNN-visual-direction.md (skill adr-writer)",
     tokens: u.tokens || "TODO(harness): path of the token source (CSS variables, Tailwind theme or DTCG JSON)",
     kit: list(u.kit, "- TODO(harness): list the UI kit components and their import paths (search the codebase before creating any component)."),
-    loadBefore: list(u.loadBefore, "- No external design skills recorded. If your agent has design skills installed (e.g. frontend-design), load them for visual exploration; this file and the `FE-*` rules still take precedence."),
+    loadBefore: list(load, "- No design skill adopted. Work through the visual plan in section 5 yourself: it is what a design skill would ask for."),
     antiSlop: list(u.antiSlop, [
-      "- No default gradients, glow, glassmorphism or template hero sections (FE-CRAFT-01).",
-      "- 60-30-10 color: neutral base, one brand hue, semantic colors only for status (FE-CRAFT-02).",
-      "- Real domain content and realistic fixtures, never lorem ipsum or \"John Doe\" (FE-CRAFT-03).",
-      "- One type scale (5–7 steps, ≤ 2 families) with a clear hierarchy (FE-CRAFT-04).",
-      "- `tabular-nums` for numbers, prices, times and table columns (FE-CRAFT-05).",
-      "- Group with whitespace and headings; cards only for repeatable, actionable objects.",
-      "- One primary action per view; buttons name the outcome.",
-      "- Motion only for state changes, 150–300 ms, reduced-motion aware.",
+      "- A page that could belong to any product: same palette, same cards, same hero (FE-CRAFT-01).",
+      "- States that differ only by a small label: fill, shape or position should tell them apart (FE-CRAFT-02).",
+      "- Everything the same size and weight; a phone column floating in an empty desktop page (FE-CRAFT-04).",
+      "- Cards inside cards, or a card around things that are neither repeated nor actionable.",
+      "- Lorem ipsum, \"John Doe\", round fake numbers (FE-CRAFT-03).",
+      "- Proportional digits in prices, times and table columns (FE-CRAFT-05).",
+      "- Native `alert`, `confirm` and unstyled date or select controls next to styled ones.",
+      "- Motion without a reason: keep it for state changes, 150–300 ms, reduced-motion aware.",
     ].join("\n")),
   };
 }
@@ -659,7 +742,10 @@ export function upgrade(root, opts = {}) {
     commands = upgradeCommandPolicy(installedCmds, cfg.project?.tier || "commercial");
     if (commands.updated.length || commands.added.length) w.file(cmdRel, JSON.stringify(commands.policy, null, 2) + "\n", { policy: "force" });
   }
-  const result = { ok: true, dryRun: w.dry, root, from, to: VERSION, rules: report, commands, ops: w.ops, post: {} };
+  const hints = [];
+  const hasUi = (cfg.components || []).some((c) => ARCHETYPE_GROUPS.ui.includes(c.archetype));
+  if (hasUi && !(cfg.verify?.steps || []).includes("look")) hints.push('this project has a UI and `verify` does not wait for its screens to be seen: add "look" to verify.steps in harness/config.json to turn it on');
+  const result = { ok: true, dryRun: w.dry, root, from, to: VERSION, rules: report, commands, hints, ops: w.ops, post: {} };
   if (w.dry) return result;
   result.post.sync = cli(root, ["sync"]);
   result.post.check = cli(root, ["check"]);
@@ -688,11 +774,13 @@ function printResult(res) {
   if (res.rules?.total != null) {
     console.log(`rules: ${res.rules.total} (${Object.entries(res.rules.byLevel).map(([k, v]) => `${v} ${k}`).join(", ")}${res.rules.custom ? `, ${res.rules.custom} project` : ""}) · packs: ${Object.entries(res.rules.byPack).map(([k, v]) => `${k} ${v}`).join(", ")}`);
     console.log(`skills: ${res.skills.join(", ")}`);
+    if (res.adopted.length) console.log(`third-party skills: ${res.adopted.map((s) => `${s.name} (${s.role}, ${s.source}@${s.commit.slice(0, 12)})`).join(", ")}`);
     console.log(`guards: ${res.guards.length} enabled (${res.guards.join(", ")})`);
     console.log(`agents: ${res.agents.join(", ")}`);
   } else if (res.rules) {
     const r = res.rules;
     console.log(`pack rules: ${r.updated.length} updated · ${r.kept.length} kept (edited by project) · ${r.added.length} added · ${r.available.length} new available${r.available.length ? ` (${r.available.slice(0, 12).join(", ")}${r.available.length > 12 ? "…" : ""} — re-run with --add-new-rules)` : ""}`);
+    if (res.hints.length) console.log(res.hints.map((h) => `new: ${h}`).join("\n"));
     const c = res.commands;
     if (c) console.log(`command rules: ${c.updated.length} updated${c.updated.length ? ` (${c.updated.join(", ")})` : ""} · ${c.added.length} added${c.added.length ? ` (${c.added.join(", ")})` : ""} · ${c.kept.length} kept (edited by project)${c.kept.length ? ` (${c.kept.join(", ")})` : ""}`);
   }

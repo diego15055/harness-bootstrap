@@ -7,6 +7,7 @@ import { normalizePath } from "./glob.mjs";
 import { absolute } from "./paths.mjs";
 import { renderStatus, sessionState, readLastVerify, pruneSessions } from "./state.mjs";
 import { treeFingerprint, isGitRepo, git } from "./util.mjs";
+import { lookStatus, noteReads } from "./look.mjs";
 
 const SHELL_TOOLS = /^(bash|sh|shell|powershell|pwsh|run_shell_command|run_command|run_in_terminal|exec|exec_command|execute|execute_bash|execute_command|terminal|local_shell|command)$/i;
 const READ_TOOLS = /^(read|read_file|read_many_files|view|view_file|open_file|cat|notebookread|get_file|readfile)$/i;
@@ -259,6 +260,7 @@ export async function handlePostTool(ctx, ev, deps) {
   const rels = ev.paths.map((p) => toRel(ctx, p, ev.cwd)).filter(Boolean);
   const parts = [];
   let block = false;
+  if (ev.kind === "read") noteReads(ctx, ev.agent, ev.paths.map((p) => path.resolve(ev.cwd || ctx.root, p)));
   if (ev.kind === "write" && rels.length) {
     st.data.edited = true;
     if (ctx.config.hooks?.postEditGuards !== false) {
@@ -313,10 +315,11 @@ export function handleStop(ctx, ev) {
   if (!changed) return null;
   const lv = readLastVerify(ctx);
   if (lv && lv.ok && !lv.partial && lv.tree && lv.tree === tree) return null;
+  const look = ctx.config.verify?.steps?.includes("look") ? lookStatus(ctx) : { ok: true };
   const why = !lv ? "verify has never run" : !lv.ok ? "the last verify failed" : "files changed since the last successful verify";
   return {
     block: mode === "block",
-    reason: `Unverified changes (${why}). Run \`node ${ctx.harnessRel}/bin/harness.mjs verify\`, fix failures, then append a handoff entry to ${ctx.config.state?.progress || "docs/PROGRESS.md"} before finishing.`,
+    reason: `Unverified changes (${why}). Run \`node ${ctx.harnessRel}/bin/harness.mjs verify\`, fix failures, then append a handoff entry to ${ctx.config.state?.progress || "docs/PROGRESS.md"} before finishing.${look.ok ? "" : `\nScreens: ${look.summary}.\n${look.details}`}`,
   };
 }
 

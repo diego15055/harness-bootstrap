@@ -17,7 +17,7 @@ export function write(root, files) {
   for (const [rel, content] of Object.entries(files)) {
     const abs = path.join(root, rel);
     fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, typeof content === "string" ? content : JSON.stringify(content, null, 2));
+    fs.writeFileSync(abs, typeof content === "string" || Buffer.isBuffer(content) ? content : JSON.stringify(content, null, 2));
   }
 }
 

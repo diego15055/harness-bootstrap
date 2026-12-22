@@ -5,6 +5,7 @@ import { matchAny, normalizePath } from "./glob.mjs";
 import { isBinary, readJson, writeJson, sha256, exists, isDir, git, diffNameStatus, isBootstrapSkill } from "./util.mjs";
 import { langOf } from "./scan.mjs";
 import { componentFor } from "./config.mjs";
+import { isAdoptedSkillFile } from "./skillset.mjs";
 
 export const DEFAULT_EXCLUDES = [
   "**/node_modules/**", "**/vendor/**", "**/dist/**", "**/build/**", "**/.next/**", "**/coverage/**",
@@ -63,8 +64,10 @@ export function enabledGuards(guards, config, only) {
  * @param opts.base  git ref for guards that compare with a base (e.g. migration-immutable)
  */
 export function runGuards(ctx, guardList, files, opts = {}) {
-  files = files.filter((f) => !isBootstrapSkill(f));
-  const allFiles = opts.allFiles ? opts.allFiles.filter((f) => !isBootstrapSkill(f)) : files;
+  // third-party text is not code this project writes: adopted skills are pinned by hash instead
+  const ours = (f) => !isBootstrapSkill(f) && !isAdoptedSkillFile(ctx, f);
+  files = files.filter(ours);
+  const allFiles = opts.allFiles ? opts.allFiles.filter(ours) : files;
   const read = opts.read || ((rel) => readWorkingFile(ctx, rel));
   // The engine itself is tested upstream; its sources and fixtures intentionally contain the patterns guards look for.
   const h = ctx.harnessRel === "." ? "" : `${ctx.harnessRel}/`;

@@ -18,6 +18,8 @@ import { renderStatus } from "../lib/state.mjs";
 import { runDoctor, DIMENSIONS } from "../lib/doctor.mjs";
 import { newArtifact } from "../lib/newcmd.mjs";
 import { loadSkills } from "../lib/skills.mjs";
+import { SKILL_STORE, loadSkillset, skillsForPaths, annotateYields, integrityProblem, scanSkill, buildEntry, saveSkillset, checkSkillset, componentsOf } from "../lib/skillset.mjs";
+import { capture, record, finish, skip, lookStatus, VIEWPORTS, toOpen } from "../lib/look.mjs";
 
 const HELP = `harness — keep AI coding agents on track (rules · guards · hooks · verify)
 
@@ -35,12 +37,21 @@ Quality gates
                                  Deterministic scanners; only NEW findings fail (ratchet baseline)
   check                          Harness integrity (config, rules, guards↔fixtures, skills, budgets, adapter drift)
   eval                           Run guard fixtures (bad must fire, good must stay clean)
+  look <local url> [/route …] [--steps <file.mjs>] [--sizes 390x844,1440x900]
+                                 Screenshot the running app with a browser already on this machine
+  look done --notes <text> [--accept <reason>] | look record <image…> | look skip --reason <text> | look
+                                 Close the look after opening the pictures; verify waits for it
 Agents
   sync [--check]                 Generate agent adapters (AGENTS.md block, CLAUDE.md, skills, scoped rules, hooks)
   hook <pre-tool|post-tool|session-start|stop> --agent <id>
                                  Agent hook entry point (JSON on stdin)
   policy <path> [--write] | --cmd "<command>"
                                  Explain a protected-path or command decision
+  skills [--json]                Adopted third-party skills: role, scope, content check
+  skills scan <name|dir>         What a reviewer must see before agreeing to a skill (offline)
+  skills adopt <name> --role <r> --why <text> --applies <scope> --when <text>
+        [--yields <ids>] [--audit <text>] [--by <who>] [--accept <reason>] | skills decline <name> --why <text>
+                                 Record the user's decision and pin the reviewed content
 Maintenance
   doctor [--json]                Health report + maturity score
   budget                         Token budget report (entry file, skills, rules per component)
@@ -77,8 +88,17 @@ async function main() {
       process.stdout.write(renderStatus(ctx).text);
       return 0;
     }
+    case "skills":
+      return skillsCommand(ctx, positional, flags);
+    case "look":
+      return lookCommand(ctx, positional, flags).catch((e) => {
+        if (e.usage) throw e;
+        console.error(`${c.red("✖")} ${e.message}`);
+        return 1;
+      });
     case "rules-for": {
       const { rules } = loadRules(ctx);
+      annotateYields(rules, ctx);
       if (flags.id) {
         const ids = String(flags.id).split(",").map((s) => s.trim().toUpperCase());
         const found = rules.filter((r) => ids.includes(r.id));
@@ -93,14 +113,14 @@ async function main() {
         console.log(JSON.stringify(matched.map(({ id, level, title, scope, verify, refs, body, file }) => ({ id, level, title, scope, verify, refs, body, file })), null, 2));
         return 0;
       }
-      process.stdout.write(renderRulesFor(paths, matched, ctx.config, { full: Boolean(flags.full) }).text);
+      process.stdout.write(renderRulesFor(paths, matched, ctx.config, { full: Boolean(flags.full), skills: skillsForPaths(ctx, paths) }).text);
       return 0;
     }
     case "check": {
       const r = await runCheck(ctx);
       for (const e of r.errors) console.log(`${c.red("✖")} ${c.bold(e.file)} ${e.message}`);
       for (const w of r.warnings) console.log(`${c.yellow("⚠")} ${c.bold(w.file)} ${w.message}`);
-      console.log(`${r.ok ? c.green("PASS") : c.red("FAIL")} check — ${r.errors.length} error(s), ${r.warnings.length} warning(s) · ${r.counts.rules} rules · ${r.counts.guards} guards · ${r.counts.skills} skills`);
+      console.log(`${r.ok ? c.green("PASS") : c.red("FAIL")} check — ${r.errors.length} error(s), ${r.warnings.length} warning(s) · ${r.counts.rules} rules · ${r.counts.guards} guards · ${r.counts.skills} skills${r.counts.adopted ? ` + ${r.counts.adopted} adopted` : ""}`);
       return r.ok ? 0 : 1;
     }
     case "eval": {
@@ -128,6 +148,8 @@ async function main() {
           const code = await guardCommand(ctx, [], { ...(changed && isGitRepo(ctx.root) ? { changed: base || true } : {}), base: flags.ci ? base : undefined, ci: flags.ci, quietPass: true });
           return { ok: code === 0, ms: Date.now() - t, summary: code === 0 ? "no new findings" : "new findings (see above)" };
         },
+        // needs a person or an agent with eyes: pipelines have neither
+        look: async () => (flags.ci ? { ok: true, summary: "not run in CI" } : lookStatus(ctx)),
         eval: async () => {
           const { guards } = await loadGuards(ctx);
           const res = runEvals(ctx, enabledGuards(guards, ctx.config));
@@ -163,8 +185,8 @@ async function main() {
           const { findings } = runGuards(ctx, list, rels);
           return classify(findings, loadBaseline(ctx), rels).findings;
         },
-        rulesFor: (rels) => rulesFor(rels, loadRules(ctx).rules, ctx.config),
-        renderRules: (rels, rules) => renderRulesFor(rels, rules, ctx.config, { header: true }).text,
+        rulesFor: (rels) => rulesFor(rels, annotateYields(loadRules(ctx).rules, ctx), ctx.config),
+        renderRules: (rels, rules) => renderRulesFor(rels, rules, ctx.config, { header: true, skills: skillsForPaths(ctx, rels) }).text,
       };
       const res = await runHook(ctx, event, flags.agent, stdin, deps);
       if (res.stdout) process.stdout.write(res.stdout.endsWith("\n") ? res.stdout : res.stdout + "\n");
@@ -237,6 +259,115 @@ async function main() {
       process.stdout.write(HELP);
       return 1;
   }
+}
+
+const LOOK_FOR = `Open every picture listed, then answer for each screen:
+  1. What does the eye land on first? Is it what the person came to do?
+  2. Does it look like this product — palette, type and signature of the direction — or like a template?
+  3. Are states readable at a glance (paid or overdue, waiting or done), without reading every line?
+  4. Is space used on the desktop size, and is everything reachable on the phone size?
+  5. What looks broken, cramped, empty or misaligned?`;
+
+async function lookCommand(ctx, positional, flags) {
+  const [first, ...more] = positional;
+  const text = (k) => (typeof flags[k] === "string" ? flags[k].trim() : "");
+  const show = (r) => {
+    const { fresh, same } = toOpen(ctx, r.shots);
+    for (const s of fresh) console.log(`  ${s.file}${s.cut ? c.dim("  (page continues below; in a steps file: shot(name, { top: 1700 }))") : ""}`);
+    if (same.length) {
+      const names = [...new Set(same.map((s) => s.screen))].join(", ");
+      console.log(c.dim(`  ${same.length} identical to pictures already opened, no need to open again: ${names}`));
+    }
+    if (!fresh.length) console.log("Nothing looks different. If you changed a screen, it is not in these pictures: capture it.");
+    for (const f of r.findings) console.log(`${c.yellow("⚠")} ${f.where}: ${f.kind === "console" ? "console error: " : ""}${f.text}`);
+  };
+  if (!first) {
+    const s = lookStatus(ctx);
+    console.log(`${s.ok ? c.green("✔") : c.red("✖")} look — ${s.summary}${s.details ? `\n${s.details}` : ""}`);
+    return s.ok ? 0 : 1;
+  }
+  if (first === "done") {
+    const r = finish(ctx, { notes: text("notes"), accept: text("accept") });
+    console.log(`${c.green("✔")} look closed — ${r.shots.length} screenshot(s) judged`);
+    return 0;
+  }
+  if (first === "skip") {
+    skip(ctx, text("reason"));
+    console.log(`${c.yellow("⚠")} recorded: the screens were not seen. Say so when you report this work.`);
+    return 0;
+  }
+  if (first === "record") {
+    if (!more.length) throw usage("look record <image…>");
+    show(record(ctx, more.map((f) => path.resolve(f))));
+    console.log(LOOK_FOR);
+    return 0;
+  }
+  const viewports = text("sizes") ? text("sizes").split(",").map((s) => /^\s*(\d{3,4})x(\d{3,4})\s*$/.exec(s)).map((m) => (m ? { width: Number(m[1]), height: Number(m[2]) } : null)) : VIEWPORTS;
+  if (viewports.includes(null)) throw usage("look <local url> --sizes 390x844,1440x900");
+  let r;
+  try {
+    r = await capture(ctx, { url: first, routes: more, steps: text("steps"), viewports });
+  } catch (e) {
+    if (!e.noBrowser) throw e;
+    console.error(`${c.red("✖")} ${e.message}`);
+    console.error("Options: point HARNESS_BROWSER at a Chromium-based browser; take the pictures with another tool and run `harness look record <image…>`;\nask the user before downloading one (`npx playwright install chromium-headless-shell`); or `harness look skip --reason \"<why>\"`.");
+    return 1;
+  }
+  console.log(`${r.shots.length} picture(s):`);
+  show(r);
+  console.log(`\n${LOOK_FOR}\n\nFix what you find and look again. When it holds up: harness look done --notes "<what you saw and changed>"`);
+  return 0;
+}
+
+function skillsCommand(ctx, positional, flags) {
+  const [action = "list", name] = positional;
+  const list = (v) => String(v === true || v == null ? "" : v).split(",").map((s) => s.trim()).filter(Boolean);
+  const text = (k) => (typeof flags[k] === "string" ? flags[k].trim() : "");
+  if (action === "list") {
+    const set = loadSkillset(ctx);
+    const rows = set.skills.map((s) => ({ name: s.name, role: s.role, components: componentsOf(s, ctx.config), loadWhen: s.loadWhen, yields: s.yields, source: s.source || null, commit: s.reviewed?.commit || null, problem: integrityProblem(ctx, s) }));
+    if (flags.json) console.log(JSON.stringify({ skills: rows, declined: set.declined }, null, 2));
+    else {
+      for (const r of rows) console.log(`${r.problem ? c.red("✖") : c.green("✔")} ${c.bold(r.name)} ${r.role} · ${r.components.join(", ") || "no component"} · ${r.source || "unknown source"}${r.commit ? `@${r.commit.slice(0, 12)}` : ""}${r.problem ? `\n    ${r.problem}` : ""}`);
+      for (const [n, why] of Object.entries(set.declined)) console.log(c.dim(`− ${n} declined: ${why}`));
+      if (!rows.length) console.log("No adopted skills. See the skill harness-evolve, \"Adopt a third-party skill\".");
+    }
+    return rows.some((r) => r.problem) ? 1 : 0;
+  }
+  if (action === "scan") {
+    if (!name) throw usage("skills scan <name|dir>");
+    const inStore = path.join(ctx.root, SKILL_STORE, name);
+    const dir = exists(path.join(inStore, "SKILL.md")) ? inStore : path.resolve(name);
+    if (!exists(path.join(dir, "SKILL.md"))) throw new Error(`no SKILL.md in ${SKILL_STORE}/${name} or ${name}`);
+    const r = scanSkill(dir);
+    if (flags.json) console.log(JSON.stringify(r, null, 2));
+    else {
+      console.log(`${c.bold(r.name)} — ${r.files} file(s), ${Math.ceil(r.bytes / 1024)} KB · license: ${r.license || "not stated"}\n${r.description}`);
+      for (const f of r.findings) console.log(`${f.level === "stop" ? c.red("✖ stop") : c.yellow("· note")} ${f.file}:${f.line} ${f.message}`);
+      if (r.hosts.length) console.log(`links to: ${r.hosts.slice(0, 20).join(", ")}${r.hosts.length > 20 ? " …" : ""}`);
+      console.log(r.stops ? c.red(`${r.stops} finding(s) need the user's decision.`) : "Nothing that needs a decision was found. Read SKILL.md too: a scan does not judge what the text asks for.");
+    }
+    return r.stops ? 1 : 0;
+  }
+  if (action === "decline") {
+    if (!name || !text("why")) throw usage('skills decline <name> --why "<reason>"');
+    saveSkillset(ctx, { declined: { [name]: text("why") } });
+    console.log(`${c.green("✔")} recorded: ${name} declined`);
+    return 0;
+  }
+  if (action === "adopt") {
+    // the approval rule of the command policy looks for these two words together
+    if (process.argv[3] !== "adopt") throw usage("skills adopt <name> …, with the options after the name");
+    const data = { role: text("role"), why: text("why"), appliesTo: list(flags.applies), loadWhen: text("when"), yields: list(flags.yields), audit: text("audit"), by: text("by"), accept: text("accept") };
+    if (!name || !data.role || !data.why || !data.appliesTo.length || !data.loadWhen) throw usage('skills adopt <name> --role <role> --why "<reason>" --applies <scope[,scope]> --when "<moment>"');
+    const entry = buildEntry(ctx, name, data);
+    saveSkillset(ctx, { skills: { [name]: entry } });
+    const { errors } = checkSkillset(ctx, loadRules(ctx).rules, loadSkills(ctx).skills.map((s) => s.name));
+    for (const e of errors) console.log(`${c.red("✖")} ${c.bold(e.file)} ${e.message}`);
+    console.log(`${c.green("✔")} ${name} recorded in ${ctx.harnessRel}/skillset.json (content ${entry.reviewed.hash.slice(0, 12)}). Run \`harness sync\` so every agent sees it.`);
+    return errors.length ? 1 : 0;
+  }
+  throw usage("skills [list | scan <name|dir> | adopt <name> … | decline <name> …]");
 }
 
 function ciBase(ctx) {
@@ -322,6 +453,10 @@ async function budgetCommand(ctx) {
   for (const s of skills) {
     const t = estimateTokens(readText(s.file) || "");
     console.log(`${t > 5000 ? c.yellow("⚠") : c.green("✔")} skill ${s.name}: ~${t} tokens (loaded on demand)`);
+  }
+  for (const s of loadSkillset(ctx).skills) {
+    const t = estimateTokens(readText(path.join(ctx.root, SKILL_STORE, s.name, "SKILL.md")) || "");
+    console.log(`${t > 5000 ? c.yellow("⚠") : c.green("✔")} adopted skill ${s.name}: ~${t} tokens (loaded on demand)`);
   }
   const { rules } = loadRules(ctx);
   const files = listFiles(ctx.root);
