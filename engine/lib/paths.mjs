@@ -9,6 +9,9 @@ export const WIN = process.platform === "win32";
 /** A part of a path that is only known at run time (see shell.mjs). */
 export const UNKNOWN = "\uE005";
 const MARK = /[\uE001-\uE00A]/;
+// Git Bash, Cygwin and WSL names of the drives, and Git Bash's name of the temp directory
+const DRIVE_MOUNT = /^(?:\/proc)?(?:\/cygdrive|\/mnt)?\/([A-Za-z])(?=\/|$)/;
+const TMP_MOUNT = /^\/tmp(?=\/|$)/;
 
 const slash = (p) => (WIN ? p.replace(/\\/g, "/") : p);
 const slashed = (fn) => (...args) => slash(fn(...args));
@@ -55,9 +58,11 @@ function winAbs(word, base) {
     .replace(/^\/\/[?.]\/UNC\//i, "//")
     .replace(/^\/\/[?.]\//, "")
     .replace(/^\/\/(?:localhost|127\.0\.0\.1|\[?::1\]?)\/([A-Za-z])\$(?=\/|$)/i, "$1:"); // administrative share
+  // Git Bash walks ".", ".." and repeated slashes over its own root, where drives and /tmp are
+  // directories (/usr/../c/x is /c/x), so that comes first. "//server" is a share, not a repeat.
+  if (/^\/(?!\/[^/])/.test(p)) p = normalize(p, "/");
   if (/^\/dev\//.test(p)) return p;
-  // Git Bash, Cygwin and WSL names of the drives, and Git Bash's /tmp
-  p = p.replace(/^(?:\/proc)?(?:\/cygdrive|\/mnt)?\/([A-Za-z])(?=\/|$)/, "$1:").replace(/^\/tmp(?=\/|$)/, () => tmpdir());
+  p = p.replace(DRIVE_MOUNT, "$1:").replace(TMP_MOUNT, () => tmpdir());
   if (p.startsWith(UNKNOWN)) return normalize(p, "");
   let m;
   if ((m = /^\/\/([^/]+)\/([^/]+)(.*)$/s.exec(p))) return normalize(m[3], `//${m[1]}/${m[2]}/`);
@@ -90,6 +95,20 @@ function normalize(rest, root) {
     out.push(part);
   }
   return root + out.join("/");
+}
+
+/**
+ * Where Git Bash takes a relative word that Windows reads as a drive-root folder named like a mount
+ * (`../../../c/x`, or `../c/x` after `cd /usr`): the drive itself. Null otherwise. Which shell runs a
+ * command is not known, so the caller judges both readings.
+ */
+export function gitBashAbs(word, base) {
+  if (!WIN || word.startsWith(UNKNOWN) || /^[\\/]/.test(word)) return null;
+  const tmp = tmpdir();
+  const seen = isUnder(base, tmp) ? `C:/tmp${base.slice(tmp.length)}` : base; // Git Bash is in /tmp/…
+  const rooted = /^[A-Za-z]:(\/.*)$/s.exec(winAbs(word, seen))?.[1];
+  if (!rooted || !(DRIVE_MOUNT.test(rooted) || TMP_MOUNT.test(rooted))) return null;
+  return winAbs(rooted, base);
 }
 
 /** A path given by a tool or a hook (not a shell pattern) as the policy's absolute form. */

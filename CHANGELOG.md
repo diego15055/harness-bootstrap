@@ -28,7 +28,8 @@ projects is `engine/VERSION`; `scaffold --upgrade` reads this file to tell users
   most asked. File tools and guards were not affected. Paths now follow the platform
   (`engine/lib/paths.mjs`), and on Windows the policy also reads:
   - every spelling of a path: `C:\x`, `C:/x`, `/c/x`, `/cygdrive/c/x`, `/mnt/c/x`, `\\?\C:\x`,
-    `\\localhost\C$\x`, any letter case, and `.env.` or `.env::$DATA`;
+    `\\localhost\C$\x`, any letter case, `.env.` or `.env::$DATA`, and `..` walked over Git Bash's
+    own root (`/usr/../c/x`, or `../c/x` after `cd /usr`);
   - each line both as a POSIX shell and as cmd/PowerShell would, keeping the stricter answer;
   - `git.exe` and other extensions, `cmd /c`, `start`, `/s /q` switches, `robocopy`, `xcopy`,
     `findstr`, `for /f`, `%VAR%` and `$env:VAR`.

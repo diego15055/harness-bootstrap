@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { WIN, path, homedir, tmpdir, isAbs, isUnder, expandHome, absolute, rootOf } from "./paths.mjs";
+import { WIN, path, homedir, tmpdir, isAbs, isUnder, expandHome, absolute, rootOf, gitBashAbs } from "./paths.mjs";
 import { matchAny, matchGlob, normalizePath } from "./glob.mjs";
 import { readJson, exists, isGitRepo, listFiles } from "./util.mjs";
 import { lex, parse, analyze, substitute, braceExpand, literal, toAbs, shellGlob, unknownMatcher, walkTree, stripGlobalOptions, hasUnknown, hasGlob, isPattern, isDirectory, asPattern, UNKNOWN } from "./shell.mjs";
@@ -789,6 +789,14 @@ function expandWord(st, tok, base, { split: doSplit = true } = {}) {
     for (const s of substitute(b, st.env, { cwd: base, root: st.ctx.root })) {
       if (tok.dyn && doSplit) out.push(...s.split(split).filter(Boolean));
       else out.push(s);
+    }
+  }
+  if (WIN) {
+    // inside the project Windows' reading stands: a folder there is not a drive
+    const root = absolute(st.ctx.root, st.ctx.root);
+    for (const s of [...out]) {
+      const other = gitBashAbs(s, base);
+      if (other && !isUnder(toAbs(s, base), root)) out.push(other);
     }
   }
   const alts = [...new Set(out)];

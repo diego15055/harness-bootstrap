@@ -39,6 +39,7 @@ if (process.platform !== "win32") {
   const R = `${drive}:/${rest}`;
   const B = `${drive}:\\${rest.replace(/\//g, "\\")}`;
   const d = drive.toLowerCase();
+  const up = "../".repeat(rest.split("/").length + 1); // one level above the drive root
 
   const CASES = {
     "absolute paths in every spelling": [
@@ -58,6 +59,28 @@ if (process.platform !== "win32") {
       ["allow", `cat ${R}/src/a.ts`],
       ["allow", `cat "${B}\\src\\a.ts"`],
       ["allow", `cat /${d}/${rest}/src/a.ts`],
+    ],
+    // ".." and "." are walked over Git Bash's root, where the drives are directories
+    "Git Bash's own root": [
+      ["deny", `cat /usr/../${d}/${rest}/.env`],
+      ["deny", `cat /tmp/../${d}/${rest}/.env`],
+      ["deny", `cat /dev/../${d}/${rest}/.env`],
+      ["deny", `cat /./${d}/${rest}/.env`],
+      ["deny", `cat ///${d}/${rest}/.env`],
+      ["deny", `cat /${d}/../${d}/${rest}/.env`],
+      ["deny", `cat /usr/../cygdrive/${d}/${rest}/.env`],
+      ["deny", `D=/usr/..; cat $D/${d}/${rest}/.env`],
+      ["deny", `cat ${up}${d}/${rest}/.env`],
+      ["deny", `cat ~/../../../${d}/${rest}/.env`],
+      ["deny", `cd /usr && cat ../${d}/${rest}/.env`],
+      ["deny", `cd /tmp && cat ../${d}/${rest}/.env`],
+      ["deny", `rm ${up}${d}/${rest}/harness/policy/paths.json`],
+      ["deny", `cd /usr && rm ../${d}/${rest}/harness/policy/paths.json`],
+      ["deny", `cd ${up}${d}/${rest}/harness && rm policy/paths.json`],
+      ["allow", `cat /usr/../${d}/${rest}/src/a.ts`],
+      ["allow", `cat ${up}${d}/${rest}/src/a.ts`],
+      ["allow", "cd src && cat ../src/a.ts"],
+      ["allow", "cd /tmp && ls"],
     ],
     "relative paths with backslashes": [
       ["deny", "type .\\.env"],
@@ -173,7 +196,7 @@ if (process.platform !== "win32") {
   });
 
   test("windows policy: file and search tools", () => {
-    for (const p of [".env", ".env.", ".env::$DATA", `${B}\\.env`, `${R}/.env`, `/${d}/${rest}/.env`, `\\\\?\\${B}\\.env`, "src\\..\\.env", "~\\.ssh\\id_rsa"]) {
+    for (const p of [".env", ".env.", ".env::$DATA", `${B}\\.env`, `${R}/.env`, `/${d}/${rest}/.env`, `\\\\?\\${B}\\.env`, "src\\..\\.env", "~\\.ssh\\id_rsa", `/usr/../${d}/${rest}/.env`]) {
       assert.equal(decidePath(ctx, pol, p, "read", root).decision, "deny", p);
     }
     assert.equal(decidePath(ctx, pol, "src\\a.ts", "write", root).decision, "allow");
