@@ -28,8 +28,18 @@ that outlives the session.
 
 Every layer runs the same zero-dependency engine, so an agent, a developer and CI get the same answer.
 
+## Benchmark
+
+The same app, built once with the harness and once without it. Both passed every hidden test. With the
+harness the backend came out layered, with more than twice the tests, and a blind reviewer preferred it,
+at 2.3× the cost. It was weaker in one place (the refund preview). It is one run, so an observation and
+not proof.
+
+[Numbers, screenshots and the defects it turned up](docs/BENCHMARK.md)
+
 ## Contents
 
+- [Benchmark](#benchmark)
 - [Quick start](#quick-start)
 - [Requirements](#requirements)
 - [Install the skill](#install-the-skill)
@@ -765,6 +775,7 @@ scripts/        detect.mjs, scaffold.mjs
 schemas/        plan.schema.json
 references/     loaded by the agent on demand
 tests/          node:test suites (unit and end-to-end)
+docs/           benchmark results and screenshots
 ```
 
 | Read this | For |
