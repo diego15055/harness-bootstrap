@@ -90,7 +90,8 @@ export function defaultPathPolicy(harnessRel = "harness", tier = "commercial") {
 
 // Options before a package name. One listed as valued takes the next word, which is then no package.
 // Spaces and tabs only: the next line of a script is not an argument.
-const options = (valued) => `(?:[ \\t]+(?:(?:${valued})(?:[ \\t]+|=)[^\\s;&|<>]+|(?!(?:${valued})(?![\\w-]))-[^\\s;&|<>]*))*`;
+const VALUE = `(?:"(?:[^"\\\\]|\\\\.)*"|'[^']*'|[^\\s;&|<>"'][^\\s;&|<>]*)`; // quoted or not
+const options = (valued) => `(?:[ \\t]+(?:(?:${valued})(?:[ \\t]+${VALUE}|=(?:${VALUE})?)|(?!(?:${valued})(?![\\w-]))-[^\\s;&|<>]*))*`;
 // a word that is neither an option nor a redirect (`2>&1`, `>log`; `&>` is out already)
 const PACKAGE = "[ \\t]+(?!-|\\d*[<>])[^\\s;&|]";
 const NPM_VALUED = "--prefix|-w|--workspace|--registry|--cache|--userconfig|--globalconfig|--loglevel|--tag|--omit|--include|--install-strategy|--before|--cpu|--os|--libc|--location|--otp|--script-shell";

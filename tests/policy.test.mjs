@@ -28,6 +28,8 @@ const COMMANDS = [
   ["npm install -D left-pad", "ask"], ["npm i --save-dev left-pad", "ask"], ["npm install -g left-pad", "ask"], ["npm install --omit dev left-pad", "ask"],
   ["npm --prefix web install -D left-pad", "ask"], ["npm isntall left-pad", "ask"], ["pnpm i left-pad", "ask"], ["pnpm install -D left-pad", "ask"],
   ["bun i left-pad", "ask"], ["yarn global add left-pad", "ask"], ["pip install -r requirements.txt requests", "ask"],
+  ["npm install --tag= left-pad", "ask"], ["pip install --log= requests", "ask"], ['pip install --index-url "https://example.com/s?a=1&b=2" requests', "ask"],
+  ['npm install --cache "a b"', "allow"], ["pip install --log= -r requirements.txt", "allow"],
   ["npm install -D", "allow"], ["npm install --prefix web", "allow"], ["npm install -w api", "allow"], ["npm install --omit dev", "allow"],
   ["npm install --legacy-peer-deps 2>&1", "allow"], ["pnpm install --filter web", "allow"], ["pip install -q -r requirements.txt", "allow"],
   ["pip install --no-cache-dir -r requirements.txt", "allow"], ["pip install -e .", "allow"], ["pip install .[dev]", "allow"], ["npm init -y", "allow"],

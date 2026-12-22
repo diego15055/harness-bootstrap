@@ -696,6 +696,13 @@ export const hasGlob = (p) => GLOB_MARK.test(p);
 
 /** Regex source for a pattern: UNKNOWN is anything (slashes included), globs stay within a segment. */
 function patternRegex(p) {
+  const read = readPattern(p, true);
+  // shells do not agree on where every class ends: both readings count
+  const plain = p.includes(LB) ? readPattern(p, false) : read;
+  return read === plain ? read : `(?:${read}|${plain})`;
+}
+
+function readPattern(p, posix) {
   let re = "";
   for (let i = 0; i < p.length; i++) {
     const c = p[i];
@@ -703,13 +710,22 @@ function patternRegex(p) {
     else if (c === STAR) re += "[^/]*";
     else if (c === QMARK) re += "[^/]";
     else if (c === LB) {
-      const cls = bracketExpression(p, i, { open: LB, close: RB, plain: literal });
+      let cls = posix ? bracketExpression(p, i, { open: LB, close: RB, plain: literal }) : null;
+      if (!posix) {
+        // the first "]" closes, even as the first member (zsh: `[^]` is any character)
+        const end = p.indexOf(RB, i + 1);
+        if (end !== -1) {
+          const negate = p[i + 1] === "!" || p[i + 1] === "^";
+          const members = literal(p.slice(i + (negate ? 2 : 1), end)).replace(/[\\\]^]/g, "\\$&");
+          cls = { end, source: `[${negate ? "^" : ""}${members}]` };
+        }
+      }
       if (!cls) {
         re += "\\[";
         continue;
       }
       // a member only known at run time may be any character
-      re += p.slice(i, cls.end).includes(UNKNOWN) ? "[^/]" : classSource(cls.source, "any");
+      re += !cls.ambiguous && p.slice(i, cls.end).includes(UNKNOWN) ? "[^/]" : classSource(cls.source, "any");
       i = cls.end;
     } else if (c === RB) re += "\\]";
     else re += c.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");

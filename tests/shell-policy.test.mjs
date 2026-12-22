@@ -350,6 +350,15 @@ test("POSIX classes in a bracket expression are read as the shell reads them", (
     ["deny", "bash -c 'cat .en[[:alpha:]]'"],
     ["ask", "find . -name '.en[[:alpha:]]' -exec cat {} +"],
     ["deny", "grep -r --include='.en[[:alpha:]]' A ."],
+    // forms the tools read apart, or leave open: every reading counts
+    ["deny", "cat .[[=ex=]nv"],
+    ["deny", "cat .[+-[:lower:]nv"],
+    ["deny", "cat .[[:e:]nv"],
+    ["deny", "cat .[[:digit:][=ex=]nv"],
+    ["deny", "cat .[:e]nv"],
+    ["deny", "cat .[[=:=]e]nv"],
+    ["deny", "cat .[^]nv"], // zsh: any character
+    ["deny", "cat .[!]nv"],
     ["allow", "cat src/[[:lower:]].ts"],
     ["allow", "cat .en[[:digit:]]"],
     ["allow", "[[ -f src/a.ts ]] && echo ok"],
@@ -362,6 +371,11 @@ test("POSIX classes in a bracket expression are read as the shell reads them", (
   // ripgrep reads no such class, so an exclusion written with one excludes nothing
   const open = project({ ignoreEnv: false });
   assert.equal(decide("rg -uu -g '!.en[[:alpha:]]' A", open).decision, "deny");
+  // and closes a class at its first "]"
+  for (const glob of [".en[[:v:]", ".en[[=v=]", ".[[:e:]nv", ".[[=ex=]nv"]) {
+    assert.equal(decide(`rg -g '${glob}' A`, open).decision, "deny", glob);
+    assert.equal(decideSearch(open.ctx, open.pol, { include: [glob], content: true }, open.root).decision, "deny", glob);
+  }
   assert.equal(decideReadGlobs(P.ctx, P.pol, [".en[[:alpha:]]"], P.root).decision, "deny");
   assert.ok(matchGlob("log1", "log[[:digit:]]"));
   assert.ok(!matchGlob("logs", "log[[:digit:]]"));
