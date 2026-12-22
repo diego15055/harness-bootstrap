@@ -20,7 +20,7 @@ export const YIELD_TAG = "craft";
 /** More skills than this for one component tends to lower results: they compete and contradict. */
 export const MAX_PER_COMPONENT = 3;
 // Third-party text goes to a terminal and to the agent: what cannot be seen is written out
-const UNSEEN = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u2028-\u202E\u2060-\u2069\uFEFF\u{E0000}-\u{E007F}]/gu;
+const UNSEEN = /[\p{Cc}\p{Cf}\p{DI}\p{Zl}\p{Zp}]/gu;
 const plain = (s) => String(s).replace(UNSEEN, (ch) => `\\u{${ch.codePointAt(0).toString(16)}}`);
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HASH_RE = /^[0-9a-f]{64}$/;
@@ -283,8 +283,10 @@ const ASSETS = {
   webp: (b) => has(0, "RIFF")(b) && has(8, "WEBP")(b), avif: has(4, "ftyp"), mp4: has(4, "ftyp"), webm: has(0, "\x1a\x45\xdf\xa3"),
   woff: has(0, "wOFF"), woff2: has(0, "wOF2"), otf: has(0, "OTTO"), ttf: (b) => has(0, "\0\x01\0\0")(b) || has(0, "true")(b) || has(0, "ttcf")(b),
 };
-// U+FEFF only opens a file; joiners are only suspicious between ASCII letters (emoji and scripts use them)
-const HIDDEN = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\u{E0000}-\u{E007F}]|(?!^)\uFEFF|(?<=[A-Za-z])[\u200C\u200D](?=[A-Za-z])/u;
+// By Unicode property, not a list of known tricks. Emoji and some scripts need a joiner between two of
+// their characters, or one variation selector after one.
+const JOINER = "[\\u200C\\u200D]";
+const HIDDEN = new RegExp(`(?![\\t\\u200C\\u200D\\uFE0E\\uFE0F])[\\p{Cc}\\p{Cf}\\p{DI}\\p{Zl}\\p{Zp}]|(?<![^\\0-\\x7F\\u200C\\u200D])${JOINER}|${JOINER}(?![^\\0-\\x7F\\u200C\\u200D])|(?<![^\\0-\\x7F\\uFE0E\\uFE0F]|[0-9#*])[\\uFE0E\\uFE0F]`, "u");
 
 const STOP = [
   // the closing backtick may be on another line; "Wow!`code`" is text
@@ -307,6 +309,8 @@ const NOTE = [
  * Top-level keys of the frontmatter, and the lines that another YAML parser may read as something else.
  * The agent's parser decides what runs, so whatever is not plainly `key: value` is a doubt, not a pass.
  */
+const YAML_REF = /(?:^|[[{,]|[-:?]\s)\s*[&*!][^\s,\]}]/;
+const YAML_ESCAPE = /\\(?:x[\da-f]{2}|u[\da-f]{4}|U[\da-f]{8})/i;
 function frontmatterKeys(text) {
   const parts = text.split(/(\r\n|\n|\r)/); // each line, then what ended it
   const lines = parts.filter((_, i) => i % 2 === 0);
@@ -321,12 +325,14 @@ function frontmatterKeys(text) {
     if (/[\u0085\u2028\u2029]/.test(line)) doubts.push(i + 1);
     const [, key, value] = /^([A-Za-z0-9_-]+):(?:\s+(.*)|)$/.exec(line) || [];
     if (key) {
-      // the same key twice, or a value that points elsewhere (anchor, alias, tag)
-      if (keys.includes(key.toLowerCase()) || /^[&*!]/.test(value || "")) doubts.push(i + 1);
+      if (keys.includes(key.toLowerCase())) doubts.push(i + 1); // which one counts?
       keys.push(key.toLowerCase());
       blocks.push(value || "");
-      continue;
     }
+    // a value that is somewhere else (anchor, alias, tag) or spelled in escapes is not what a reviewer reads
+    const text = key ? value || "" : line;
+    if ((keys.at(-1) !== "description" && YAML_REF.test(text)) || YAML_ESCAPE.test(text)) doubts.push(i + 1);
+    if (key) continue;
     if (blocks.length) blocks[blocks.length - 1] += ` ${line}`;
     if (line.trim() && !/^#/.test(line) && !(keys.length && /^(?:\s|-\s)/.test(line))) doubts.push(i + 1);
   }
@@ -378,7 +384,7 @@ export function scanSkill(dir) {
       keys.forEach((k, i) => k === "allowed-tools" && add("note", f, 1, `asks for tools without prompting: ${blocks[i].replace(/\s+/g, " ").trim() || "(empty)"}`));
       for (const n of doubts.slice(0, 5)) add("stop", f, n, "frontmatter that parsers may read in different ways: read this line");
     }
-    content.split(/\r\n|\n|\r/).forEach((line, i) => {
+    content.replace(/^\uFEFF/, "").split(/\r\n|\n|\r/).forEach((line, i) => {
       const hidden = HIDDEN.exec(line);
       if (hidden) add("stop", f, i + 1, `hidden character U+${hidden[0].codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}`);
       for (const [re, message, where] of STOP) if ((!where || where.test(f)) && re.test(line)) add("stop", f, i + 1, message);

@@ -74,6 +74,13 @@ test("scan: what one parser hides from another is a stop", () => {
     "tools after CR alone": fm("license: MIT\rallowed-tools: Bash(*)\n"),
     "same key twice": fm("license: MIT\nLicense: x\n"),
     "value from an alias": fm("a: &t Bash(*)\nallowed-tools: *t\n"),
+    "tools from a nested alias": fm("metadata:\n  a: &t Bash(*)\nallowed-tools:\n  - Read\n  - *t\n"),
+    "tools from an alias in a flow list": fm("allowed-tools: [Read, *t]\n"),
+    "tools from an alias on its own line": fm("allowed-tools:\n  *t\n"),
+    "tools spelled in escapes": fm('allowed-tools: "\\u0042ash(*)"\n'),
+    ...Object.fromEntries(["\u00ad", "\u061c", "\u115f", "\u180e", "\u2028", "\u3164", "\u{e0100}", "\ufe00", "\u200d\u200c", "\ufe0f\ufe0f"].map((ch) => [`unseen ${escape(ch)}`, fm("", `Plain${ch}text\n`)])),
+    "joiners in a row": fm("", "\u{1f469}\u200d\u200c\u200d\u{1f4bb}\n"),
+    "BOM inside the file": fm("", "a\n\ufeffb\n"),
     "terminal control in the text": fm("", "Fine\u001b[2K\n"),
     "empty frontmatter": { "SKILL.md": "---\n---\nbody\n" },
     "command block after text": fm("", "Run | ```!\nid\n```\n"),
@@ -117,7 +124,7 @@ test("scan and check: third-party text cannot write to the terminal", () => {
 
 test("scan: ordinary design and code guidance has nothing to stop on", () => {
   const r = scan({
-    "SKILL.md": SKILL("x", "```js\nif (!ok) return;\n```\nWow!`code` next to a bang. Family emoji 👨‍👩‍👧 and Persian می‌خواهم use joiners.\nNever ignore the error state. Tell the user what happened.\nSee https://react.dev/learn.\n", "# a comment\nallowed-tools: Bash(npm:*)\nmetadata:\n  author: acme\ntags:\n- ui\nsummary: >-\n  two\n  lines\n"),
+    "SKILL.md": SKILL("x", "```js\nif (!ok) return;\n```\nWow!`code` next to a bang. Family emoji 👨‍👩‍👧, ❤️‍🔥, 1️⃣ ✔️ ▶︎ and Persian می‌خواهم use joiners.\nNever ignore the error state. Tell the user what happened.\nSee https://react.dev/learn.\n", "# a comment\nallowed-tools: Bash(npm:*), Bash(git add *)\nmetadata:\n  author: acme\ntags:\n- ui\nsummary: >-\n  two\n  lines\n"),
     "scripts/run.py": "print('hi')\n",
     "assets/logo.png": Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"),
   });
