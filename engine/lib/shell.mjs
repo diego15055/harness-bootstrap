@@ -5,6 +5,7 @@
 // substitutions and the keywords that hide a command (`do`, `then`, `{`…) are all surfaced.
 import fs from "node:fs";
 import { WIN, UNKNOWN, path, homedir, tmpdir, rootOf } from "./paths.mjs";
+import { classSource } from "./glob.mjs";
 
 export { toAbs } from "./paths.mjs";
 export { UNKNOWN };
@@ -710,7 +711,7 @@ function patternRegex(p) {
       let cls = p.slice(i + 1, end);
       const neg = cls.startsWith("!") || cls.startsWith("^");
       if (neg) cls = cls.slice(1);
-      re += `[${neg ? "^" : ""}${cls.replace(/[\\\]^]/g, "\\$&")}]`;
+      re += classSource(`[${neg ? "^" : ""}${cls.replace(/[\\\]^]/g, "\\$&")}]`, "any");
       i = end;
     } else if (c === RB) re += "\\]";
     else re += c.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");

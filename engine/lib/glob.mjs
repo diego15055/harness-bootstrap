@@ -23,7 +23,24 @@ function restoreLiteralBraces(s) {
   return s.replace(/\u0000/g, "{").replace(/\u0001/g, "}");
 }
 
-function compileOne(glob) {
+/**
+ * A `[...]` class as regex source. JS rejects a reversed range (`[z-a]`, or the text of a Markdown
+ * link), which shells and search tools read as empty or by locale order. A glob taken from a command
+ * passes `unreadable` to choose the reading that protects: "any" character where a match widens what
+ * is judged, "none" where it narrows it (an exclusion). Without it, the error stands: a glob written
+ * in the policy is a mistake to fix.
+ */
+export function classSource(source, unreadable) {
+  try {
+    new RegExp(source);
+    return source;
+  } catch (err) {
+    if (!unreadable) throw err;
+    return unreadable === "any" ? "[^/]" : "(?!)";
+  }
+}
+
+function compileOne(glob, unreadable) {
   const g = normalizePath(glob);
   let re = "";
   for (let i = 0; i < g.length; i++) {
@@ -57,7 +74,7 @@ function compileOne(glob) {
       }
       let cls = g.slice(i + 1, end);
       if (cls.startsWith("!")) cls = "^" + cls.slice(1);
-      re += "[" + cls.replace(/\\/g, "\\\\") + "]";
+      re += classSource("[" + cls.replace(/\\/g, "\\\\") + "]", unreadable);
       i = end;
     } else if (c === "\u0000") {
       re += "\\{";
@@ -70,18 +87,19 @@ function compileOne(glob) {
   return new RegExp("^" + re + "$");
 }
 
-export function globToRegExps(glob) {
-  let hit = cache.get(glob);
+export function globToRegExps(glob, unreadable = "") {
+  const key = `${unreadable}:${glob}`;
+  let hit = cache.get(key);
   if (!hit) {
-    hit = expandBraces(glob).map(compileOne);
-    cache.set(glob, hit);
+    hit = expandBraces(glob).map((g) => compileOne(g, unreadable));
+    cache.set(key, hit);
   }
   return hit;
 }
 
-export function matchGlob(path, glob) {
+export function matchGlob(path, glob, unreadable) {
   const p = normalizePath(path);
-  return globToRegExps(glob).some((re) => re.test(p));
+  return globToRegExps(glob, unreadable).some((re) => re.test(p));
 }
 
 /** gitignore-like evaluation: later patterns win; `!pattern` re-excludes. */

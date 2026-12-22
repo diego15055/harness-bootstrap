@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { decideCommand, decideSearch, decideReadGlobs, loadPolicy, scriptMentions } from "../engine/lib/policy.mjs";
+import { matchGlob } from "../engine/lib/glob.mjs";
 import { lex, parse, braceExpand, stripGlobalOptions, literal } from "../engine/lib/shell.mjs";
 import { patchPaths, sedFiles } from "../engine/lib/effects.mjs";
 import { memCtx, tmpDir, write, gitInit, run } from "./helpers.mjs";
@@ -304,6 +305,53 @@ for (const [name, cases] of Object.entries(CASES)) {
     }
   });
 }
+
+test("a reversed range in a class is judged instead of crashing the hook", () => {
+  const cases = [
+    // text inside inline code, such as a Markdown link, is not a glob anyone meant
+    ["allow", `python3 -c 's = "[z-a]."'`],
+    ["allow", `python3 -c 's = "[\`PROJECT-BRIEF.md\`](PROJECT-BRIEF.md)."'`],
+    // shells read the range as empty, or by locale order (`[a-Z]` then holds v)
+    ["deny", "cat .en[z-av]"],
+    ["deny", "cat .en[a-Z]"],
+    ["deny", "rm harness/lib/[z-a]*.mjs"],
+    ["ask", "cat \"$UNSET_DIR_FOR_TEST\"/.en[z-a]"],
+    ["ask", "find . -name '.en[z-a]' -exec cat {} +"],
+    // what may be read widens an include and never narrows through an exclusion
+    ["deny", "grep -r --include='.en[z-a]' A ."],
+    ["deny", "grep -r --exclude='.en[z-a]' A ."],
+    ["deny", "rg -g '.en[z-a]' A"],
+    ["deny", "rg -uu -g '!.en[z-a]' A"],
+    ["allow", "grep -r --include='[z-a].ts' export src"],
+  ];
+  for (const [want, cmd] of cases) {
+    const r = decide(cmd);
+    assert.equal(r.decision, want, `${cmd} → ${JSON.stringify(r.hits)}`);
+  }
+  // a search tool skips what git ignores, so the exclusion is tried where .env is not ignored
+  const open = project({ ignoreEnv: false });
+  for (const key of ["include", "exclude"]) {
+    assert.equal(decideSearch(open.ctx, open.pol, { [key]: [".en[z-a]"], content: true }, open.root).decision, "deny", key);
+  }
+  assert.equal(decideReadGlobs(P.ctx, P.pol, [".en[z-a]"], P.root).decision, "deny");
+  // a glob written in the policy itself is still an error to fix, not a rule that matches nothing
+  assert.throws(() => matchGlob("a", "[z-a]"), SyntaxError);
+});
+
+test("a name that holds brackets as written is judged as that file", () => {
+  const p = project();
+  write(p.root, { "app/[slug]/.env": "A=1\n", "app/[slug]/page.tsx": "x\n", "app/[user-id]/.env": "A=1\n", "app/[user-id]/page.tsx": "x\n" });
+  for (const name of ["[slug]", "[user-id]"]) {
+    for (const cmd of [`cat app/${name}/.env`, `python3 -c 'open("app/${name}/.env")'`]) {
+      assert.equal(decide(cmd, p).decision, "deny", cmd);
+    }
+    assert.equal(decideReadGlobs(p.ctx, p.pol, [`app/${name}/.env`], p.root).decision, "deny", name);
+    for (const cmd of [`cat app/${name}/page.tsx`, `python3 -c 'open("app/${name}/page.tsx")'`]) {
+      assert.equal(decide(cmd, p).decision, "allow", cmd);
+    }
+    assert.equal(decideReadGlobs(p.ctx, p.pol, [`app/${name}/page.tsx`], p.root).decision, "allow", name);
+  }
+});
 
 test("git shown paths are the repo's (git show HEAD:.env reads the secret)", () => {
   assert.equal(decide("git show HEAD:.env").decision, "deny");
