@@ -104,7 +104,9 @@ projects is `engine/VERSION`; `scaffold --upgrade` reads this file to tell users
 - A file whose name holds brackets as written (`app/[slug]/.env`) was read as a glob only: the
   read tools and inline code could reach it. The name itself is now judged too.
 - The command policy did not read POSIX classes: `cat .en[[:alpha:]]` was allowed, though the shell
-  expands it to `.env`.
+  expands it to `.env`. Where tools would read a bracket expression differently (`[!]`, `[=e=]`, a
+  class left open), every reading now counts, and an exclusion such as `--exclude='[!]env'` no
+  longer takes `.env` out of what is judged.
 - `dependency-add` let a package through when an option came first (`npm install -D left-pad`,
   `pip install -r requirements.txt requests`), and did not know `pnpm i`, `bun i`, `yarn global add`
   or npm's other spellings of `install`. It no longer asks about `pip install -q -r requirements.txt`.

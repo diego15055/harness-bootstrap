@@ -359,6 +359,14 @@ test("POSIX classes in a bracket expression are read as the shell reads them", (
     ["deny", "cat .[[=:=]e]nv"],
     ["deny", "cat .[^]nv"], // zsh: any character
     ["deny", "cat .[!]nv"],
+    ["deny", "cat .[[:alpha:]]n[^]"],
+    ["deny", "cat .[[:alpha:]]n[!]"],
+    // an exclusion only narrows when every tool reads its class alike
+    ["deny", "grep -r --exclude='[!]env' A ."],
+    ["deny", "grep -r --exclude='[^]*' A ."],
+    ["deny", "grep -r --exclude='.en[[:alpha:]]' A ."],
+    ["deny", "grep -r --exclude='[.env' A ."],
+    ["allow", "grep -r --exclude='.en[uvw]' --exclude='.env' A ."],
     ["allow", "cat src/[[:lower:]].ts"],
     ["allow", "cat .en[[:digit:]]"],
     ["allow", "[[ -f src/a.ts ]] && echo ok"],

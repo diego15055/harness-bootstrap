@@ -46,62 +46,51 @@ const POSIX = {
   digit: "0-9", graph: "!-~", lower: "a-z", print: " -~", punct: "!-\\/:-@\\[-`{-~", space: "\\s",
   upper: "A-Z", word: "A-Za-z0-9_", xdigit: "0-9A-Fa-f",
 };
-const member = (c) => c.replace(/[\\\]^]/g, "\\$&");
+// A class with a known shape: plain members (no bracket, backslash or slash) and POSIX names.
+const CLASS = new RegExp(`^\\[(?![!^]\\])([!^]?)((?:\\[:(?:${Object.keys(POSIX).join("|")}):\\]|[^[\\]\\\\/])+)\\]`);
 
 /**
- * The bracket expression opening at `s[i]`, as shells, find and grep read it: `[…]` or `[!…]`, where
- * a `]` that comes first is a member, and `[:alpha:]`, `[=a=]` and `[.a.]` are read inside it. `open`
- * and `close` are the characters that stand for the brackets, `plain` gives a member as typed.
- *
- * Returns {end, source, classes} with the regex source of the class, or null when `[` stays literal.
- * Where an element is not well formed, ends or starts a range, or the expression is left open after
- * one, tools read it each their own way: it is then `ambiguous` and taken as any run of characters
- * up to the last `]` of the segment, which holds every reading.
+ * The bracket expression opening at `s[i]` of a pattern taken from a command: {end, source, named,
+ * odd}, or null when no "]" can close it. Shells, find, grep and ripgrep agree on a class of plain
+ * members; `named` ones hold `[:alpha:]` and the like. Everything else (`[]`, `[!]`, `[=a=]`, a
+ * class left open) is `odd`: tools read it each their own way, so it stands for any run of
+ * characters up to the last "]" of the segment, which holds every reading.
  */
-export function bracketExpression(s, i, { open = "[", close = "]", plain = (t) => t } = {}) {
-  let j = i + 1;
-  const negate = s[j] === "!" || s[j] === "^";
-  if (negate) j++;
-  const first = j;
-  let body = "";
-  let classes = false;
-  for (; j < s.length && s[j] !== "/"; j++) {
-    if (s[j] === close && j > first) return { end: j, classes, source: `[${negate ? "^" : ""}${body}]` };
-    const kind = s[j + 1];
-    if (s[j] !== open || ![":", "=", "."].includes(kind)) {
-      body += s[j] === "-" ? "-" : member(plain(s[j]));
-      continue;
-    }
-    const stop = s.indexOf(kind + close, j + 2);
-    const name = stop === -1 ? "" : plain(s.slice(j + 2, stop));
-    let members = null;
-    if (kind === ":") members = Object.hasOwn(POSIX, name) ? POSIX[name] : null;
-    else if (name.length === 1) members = member(name);
-    const ranged = (s[j - 1] === "-" && j - 1 > first) || (s[stop + 2] === "-" && s[stop + 3] !== close);
-    if (members === null || ranged) {
-      classes = true;
-      break;
-    }
-    body += members;
-    classes = true;
-    j = stop + 1;
+export function bracketExpression(s, i) {
+  const m = CLASS.exec(s.slice(i));
+  // a range ending in a class name is read differently too
+  if (m && !/.-\[:|:\]-./.test(m[2])) {
+    const body = m[2].replace(/\[:([a-z]+):\]|\^/g, (c, name) => (name ? POSIX[name] : "\\^"));
+    return { end: i + m[0].length - 1, source: `[${m[1] ? "^" : ""}${body}]`, named: m[2].includes("[:"), odd: false };
   }
-  if (!classes) return null;
   const slash = s.indexOf("/", i);
-  const end = s.lastIndexOf(close, slash === -1 ? s.length : slash);
-  return end > i ? { end, classes, ambiguous: true, source: "[^/]*" } : null;
+  const end = s.lastIndexOf("]", slash === -1 ? s.length : slash);
+  return end > i ? { end, source: "[^/]*", named: false, odd: true } : null;
 }
 
-// the first "]" closes: how ripgrep reads a class, and how policy globs have always been read
-function plainBracket(g, i) {
+/** [regex source, last index] for the "[" of a command's glob, erring as `unreadable` says. */
+function commandClass(g, i, unreadable) {
+  const cls = bracketExpression(g, i);
+  // an exclusion narrows what is judged: only a class every tool reads alike may do that
+  if (unreadable === "none") return cls && !cls.odd && !cls.named ? [classSource(cls.source, unreadable), cls.end] : ["(?!)", cls?.end ?? i];
+  if (!cls) return ["\\[", i];
+  const source = classSource(cls.source, unreadable);
+  // ripgrep reads no POSIX class: it closes at the first "]" and wants the next one in the name
+  return [cls.named ? `(?:${source}|[^/]*\\])` : source, cls.end];
+}
+
+/** The same for a glob written in the policy: a well-formed class, else the first "]" closes. */
+function policyClass(g, i) {
+  const known = bracketExpression(g, i);
+  if (known && !known.odd) return [classSource(known.source), known.end];
   const end = g.indexOf("]", i + 2);
-  if (end === -1) return null;
+  if (end === -1) return ["\\[", i];
   let cls = g.slice(i + 1, end);
   if (cls.startsWith("!")) cls = "^" + cls.slice(1);
-  return { end, source: "[" + cls.replace(/\\/g, "\\\\") + "]" };
+  return ["[" + cls.replace(/\\/g, "\\\\") + "]", end];
 }
 
-function compileOne(glob, unreadable, posix = true) {
+function compileOne(glob, unreadable) {
   const g = normalizePath(glob);
   let re = "";
   for (let i = 0; i < g.length; i++) {
@@ -128,16 +117,9 @@ function compileOne(glob, unreadable, posix = true) {
     } else if (c === "?") {
       re += "[^/]";
     } else if (c === "[") {
-      let cls = posix ? bracketExpression(g, i) : null;
-      // a policy glob means what it says: where tools would disagree, the first "]" closes
-      if (!cls || (cls.ambiguous && !unreadable)) cls = plainBracket(g, i);
-      if (!cls) {
-        re += "\\[";
-        continue;
-      }
-      // ripgrep reads no POSIX class, so one must not narrow what is judged
-      re += cls.classes && unreadable === "none" ? "(?!)" : classSource(cls.source, unreadable);
-      i = cls.end;
+      const [source, end] = unreadable ? commandClass(g, i, unreadable) : policyClass(g, i);
+      re += source;
+      i = end;
     } else if (c === "\u0000") {
       re += "\\{";
     } else if (c === "\u0001") {
@@ -153,11 +135,7 @@ export function globToRegExps(glob, unreadable = "") {
   const key = `${unreadable}:${glob}`;
   let hit = cache.get(key);
   if (!hit) {
-    hit = expandBraces(glob).flatMap((g) => {
-      const read = compileOne(g, unreadable);
-      // a tool without POSIX classes closes at the first "]": to widen, both readings count
-      return unreadable === "any" ? [read, compileOne(g, unreadable, false)] : [read];
-    });
+    hit = expandBraces(glob).map((g) => compileOne(g, unreadable));
     cache.set(key, hit);
   }
   return hit;
