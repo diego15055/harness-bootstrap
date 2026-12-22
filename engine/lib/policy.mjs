@@ -88,6 +88,32 @@ export function defaultPathPolicy(harnessRel = "harness", tier = "commercial") {
   return policy;
 }
 
+// Options before a package name. One listed as valued takes the next word, which is then no package.
+// Spaces and tabs only: the next line of a script is not an argument.
+const options = (valued) => `(?:[ \\t]+(?:(?:${valued})(?:[ \\t]+|=)[^\\s;&|<>]+|(?!(?:${valued})(?![\\w-]))-[^\\s;&|<>]*))*`;
+// a word that is neither an option nor a redirect (`2>&1`, `>log`; `&>` is out already)
+const PACKAGE = "[ \\t]+(?!-|\\d*[<>])[^\\s;&|]";
+const NPM_VALUED = "--prefix|-w|--workspace|--registry|--cache|--userconfig|--globalconfig|--loglevel|--tag|--omit|--include|--install-strategy|--before|--cpu|--os|--libc|--location|--otp|--script-shell";
+const PNPM_VALUED = "--filter|-F|-C|--dir|--registry|--reporter|--loglevel|--store-dir|--virtual-store-dir|--lockfile-dir|--modules-dir|--global-dir|--package-import-method|--network-concurrency|--child-concurrency|--workspace-concurrency";
+const BUN_VALUED = "--cwd|-c|--config|--registry|--cache-dir|--backend|--concurrent-scripts|--omit";
+const PIP_VALUED = "-r|--requirement|-c|--constraint|-e|--editable|-t|--target|-i|--index-url|--extra-index-url|-f|--find-links|--python-version|--platform|--implementation|--abi|--root|--prefix|--src|--upgrade-strategy|--proxy|--retries|--timeout|--trusted-host|--cert|--client-cert|--cache-dir|--log|--progress-bar|--no-binary|--only-binary|--use-feature|--config-settings|-C|--report|--group";
+const DEPENDENCY_ADD = `\\b(?:${[
+  `npm\\s+(?:i|in|ins|inst|insta|instal|install|isnt|isnta|isntal|isntall|add|it|install-test)${options(NPM_VALUED)}${PACKAGE}`,
+  `pnpm\\s+(?:add\\b|(?:i|install)${options(PNPM_VALUED)}${PACKAGE})`,
+  "yarn\\s+(?:global\\s+|workspace\\s+\\S+\\s+)?add\\b",
+  `bun\\s+(?:add\\b|(?:i|install)${options(BUN_VALUED)}${PACKAGE})`,
+  // `.` and `.[dev]` are the project itself
+  `pip3?\\s+install${options(PIP_VALUED)}(?![ \\t]+\\.)${PACKAGE}`,
+  "uv\\s+(?:add|pip\\s+install)\\b",
+  "poetry\\s+add\\b",
+  "cargo\\s+(?:add|install)\\b",
+  "go\\s+(?:get|install)\\s+(?!\\d*[<>])[^\\s;&|]", // `go get -u x` adds one too
+  "gem\\s+install\\b",
+  "composer\\s+require\\b",
+  "dotnet\\s+add\\s+\\S+\\s+package\\b",
+  "dotnet\\s+add\\s+package\\b",
+].join("|")})`;
+
 export function defaultCommandPolicy(tier = "commercial") {
   const deny = [
     { id: "rm-catastrophic", command: "rm", pattern: "\\brm\\s+(?:-{1,2}[\\w-]+\\s+)*(?:/|~|~/|\\$HOME|\\$\\{HOME\\}|/\\*|\\*|\\.|\\./|\\.\\.)(?:\\s|$)", reason: "Recursive deletion of a root, home or working directory." },
@@ -116,8 +142,7 @@ export function defaultCommandPolicy(tier = "commercial") {
   if (tier !== "mvp") {
     ask.push({
       id: "dependency-add",
-      // `(?!\d*[<>])`: a redirect (`2>&1`, `>log`) is not a package name (`&>` is out already)
-      pattern: "\\b(?:npm\\s+(?:i|install|add)\\s+(?!-|\\d*[<>])[^\\s;&|]|pnpm\\s+(?:add|install\\s+(?!-|\\d*[<>])[^\\s;&|])|yarn\\s+add\\b|bun\\s+(?:add|install\\s+(?!-|\\d*[<>])[^\\s;&|])|pip3?\\s+install\\s+(?!-r\\b|-e\\b|--requirement|\\.|\\d*[<>])[^\\s;&|]|uv\\s+(?:add|pip\\s+install)\\b|poetry\\s+add\\b|cargo\\s+(?:add|install)\\b|go\\s+(?:get|install)\\s+(?!\\d*[<>])[^\\s;&|]|gem\\s+install\\b|composer\\s+require\\b|dotnet\\s+add\\s+\\S+\\s+package\\b|dotnet\\s+add\\s+package\\b)",
+      pattern: DEPENDENCY_ADD,
       reason: "New dependency: verify the package name exists, is maintained and is not typo-squatted before adding it.",
     });
   }
@@ -141,6 +166,7 @@ const SHIPPED_PATTERNS = {
   ],
   "chmod-world": ["\\bchmod\\s+(?:-R\\s+)?(?:0?777|a\\+rwx|o\\+w)\\b"],
   "dependency-add": [
+    "\\b(?:npm\\s+(?:i|install|add)\\s+(?!-|\\d*[<>])[^\\s;&|]|pnpm\\s+(?:add|install\\s+(?!-|\\d*[<>])[^\\s;&|])|yarn\\s+add\\b|bun\\s+(?:add|install\\s+(?!-|\\d*[<>])[^\\s;&|])|pip3?\\s+install\\s+(?!-r\\b|-e\\b|--requirement|\\.|\\d*[<>])[^\\s;&|]|uv\\s+(?:add|pip\\s+install)\\b|poetry\\s+add\\b|cargo\\s+(?:add|install)\\b|go\\s+(?:get|install)\\s+(?!\\d*[<>])[^\\s;&|]|gem\\s+install\\b|composer\\s+require\\b|dotnet\\s+add\\s+\\S+\\s+package\\b|dotnet\\s+add\\s+package\\b)",
     "\\b(?:npm\\s+(?:i|install|add)\\s+(?!-)[^\\s;&|]|pnpm\\s+(?:add|install\\s+(?!-)[^\\s;&|])|yarn\\s+add\\b|bun\\s+(?:add|install\\s+(?!-)[^\\s;&|])|pip3?\\s+install\\s+(?!-r\\b|-e\\b|--requirement|\\.)\\S|uv\\s+(?:add|pip\\s+install)\\b|poetry\\s+add\\b|cargo\\s+(?:add|install)\\b|go\\s+(?:get|install)\\s|gem\\s+install\\b|composer\\s+require\\b|dotnet\\s+add\\s+\\S+\\s+package\\b|dotnet\\s+add\\s+package\\b)",
   ],
 };

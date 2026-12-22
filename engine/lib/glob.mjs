@@ -40,6 +40,47 @@ export function classSource(source, unreadable) {
   }
 }
 
+// POSIX classes as regex class members (ASCII)
+const POSIX = {
+  alnum: "A-Za-z0-9", alpha: "A-Za-z", ascii: "\\x00-\\x7f", blank: " \\t", cntrl: "\\x00-\\x1f\\x7f",
+  digit: "0-9", graph: "!-~", lower: "a-z", print: " -~", punct: "!-\\/:-@\\[-`{-~", space: "\\s",
+  upper: "A-Z", word: "A-Za-z0-9_", xdigit: "0-9A-Fa-f",
+};
+const member = (c) => c.replace(/[\\\]^]/g, "\\$&");
+
+/**
+ * The bracket expression opening at `s[i]`: `[…]` or `[!…]`, where a `]` that comes first is a
+ * member, and `[:alpha:]`, `[=a=]` and `[.a.]` are read inside it. `open` and `close` are the
+ * characters that stand for the brackets, `plain` gives a member as typed. Returns
+ * {end, source, posix} with the regex source of the class, or null when it is never closed.
+ */
+export function bracketExpression(s, i, { open = "[", close = "]", plain = (t) => t } = {}) {
+  let j = i + 1;
+  const negate = s[j] === "!" || s[j] === "^";
+  if (negate) j++;
+  let body = "";
+  let posix = false;
+  let unknown = false;
+  for (const first = j; j < s.length; j++) {
+    if (s[j] === close && j > first) {
+      return { end: j, posix, source: unknown ? "[^/]" : `[${negate ? "^" : ""}${body}]` };
+    }
+    const kind = s[j + 1];
+    const stop = s[j] === open && [":", "=", "."].includes(kind) ? s.indexOf(kind + close, j + 2) : -1;
+    if (stop === -1) {
+      body += s[j] === "-" ? "-" : member(plain(s[j]));
+      continue;
+    }
+    const name = plain(s.slice(j + 2, stop));
+    posix = true;
+    if (kind === ":" && Object.hasOwn(POSIX, name)) body += POSIX[name];
+    else if (kind !== ":" && name.length === 1) body += member(name);
+    else unknown = true; // a name this does not know: any character
+    j = stop + 1;
+  }
+  return null;
+}
+
 function compileOne(glob, unreadable) {
   const g = normalizePath(glob);
   let re = "";
@@ -67,15 +108,14 @@ function compileOne(glob, unreadable) {
     } else if (c === "?") {
       re += "[^/]";
     } else if (c === "[") {
-      const end = g.indexOf("]", i + 2);
-      if (end === -1) {
+      const cls = bracketExpression(g, i);
+      if (!cls) {
         re += "\\[";
         continue;
       }
-      let cls = g.slice(i + 1, end);
-      if (cls.startsWith("!")) cls = "^" + cls.slice(1);
-      re += classSource("[" + cls.replace(/\\/g, "\\\\") + "]", unreadable);
-      i = end;
+      // ripgrep reads no POSIX class, so one must not narrow what is judged
+      re += cls.posix && unreadable === "none" ? "(?!)" : classSource(cls.source, unreadable);
+      i = cls.end;
     } else if (c === "\u0000") {
       re += "\\{";
     } else if (c === "\u0001") {

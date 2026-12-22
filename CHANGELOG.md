@@ -103,6 +103,11 @@ projects is `engine/VERSION`; `scaffold --upgrade` reads this file to tell users
   ones; edited rules are kept and listed.
 - A file whose name holds brackets as written (`app/[slug]/.env`) was read as a glob only: the
   read tools and inline code could reach it. The name itself is now judged too.
+- The command policy did not read POSIX classes: `cat .en[[:alpha:]]` was allowed, though the shell
+  expands it to `.env`.
+- `dependency-add` let a package through when an option came first (`npm install -D left-pad`,
+  `pip install -r requirements.txt requests`), and did not know `pnpm i`, `bun i`, `yarn global add`
+  or npm's other spellings of `install`. It no longer asks about `pip install -q -r requirements.txt`.
 
 ## [1.0.0] — 2026-12-20
 

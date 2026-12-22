@@ -24,6 +24,14 @@ const COMMANDS = [
   ["pnpm install 2>&1", "allow"], ["bun install 2>&1", "allow"], ["pip install > log.txt", "allow"], ["pip3 install &> log", "allow"],
   ["go install 2>&1", "allow"], ["npm install 2fa-lib", "ask"], ["npm install 2fa-lib 2>&1", "ask"], ["npm install >log left-pad", "ask"],
   ["npm install 2>&1 left-pad", "ask"], ["pip install 2to3 > log", "ask"], ["go install ./cmd/x 2>&1", "ask"],
+  // options before the package name do not hide it, and their values are not packages
+  ["npm install -D left-pad", "ask"], ["npm i --save-dev left-pad", "ask"], ["npm install -g left-pad", "ask"], ["npm install --omit dev left-pad", "ask"],
+  ["npm --prefix web install -D left-pad", "ask"], ["npm isntall left-pad", "ask"], ["pnpm i left-pad", "ask"], ["pnpm install -D left-pad", "ask"],
+  ["bun i left-pad", "ask"], ["yarn global add left-pad", "ask"], ["pip install -r requirements.txt requests", "ask"],
+  ["npm install -D", "allow"], ["npm install --prefix web", "allow"], ["npm install -w api", "allow"], ["npm install --omit dev", "allow"],
+  ["npm install --legacy-peer-deps 2>&1", "allow"], ["pnpm install --filter web", "allow"], ["pip install -q -r requirements.txt", "allow"],
+  ["pip install --no-cache-dir -r requirements.txt", "allow"], ["pip install -e .", "allow"], ["pip install .[dev]", "allow"], ["npm init -y", "allow"],
+  ["npm install\nnpm test", "allow"], ["cat > README.md <<EOF\nnpm install\n- then test\nEOF", "allow"], ["npm test\nnpm install -D left-pad", "ask"],
   // shell wrappers are judged by their inner script
   ["bash -lc 'git push --force origin main'", "deny"], ["sh -c 'cat .env'", "deny"], ["bash -c 'npm test'", "allow"], ["zsh -c \"git commit --no-verify -m x\"", "deny"],
 ];
@@ -71,13 +79,18 @@ test("critical tier denies CI edits and asks for migrations", () => {
   assert.equal(decidePath(c, p, "services/api/migrations/0001.sql", "write", "/repo").decision, "ask");
 });
 
-test("upgrade: the dependency-add rule that read redirects as packages is replaced", () => {
+test("upgrade: earlier dependency-add rules are replaced", () => {
   const cur = defaultCommandPolicy("commercial");
   const old = JSON.parse(JSON.stringify(cur));
-  old.ask.find((r) => r.id === "dependency-add").pattern = "\\b(?:npm\\s+(?:i|install|add)\\s+(?!-)[^\\s;&|]|pnpm\\s+(?:add|install\\s+(?!-)[^\\s;&|])|yarn\\s+add\\b|bun\\s+(?:add|install\\s+(?!-)[^\\s;&|])|pip3?\\s+install\\s+(?!-r\\b|-e\\b|--requirement|\\.)\\S|uv\\s+(?:add|pip\\s+install)\\b|poetry\\s+add\\b|cargo\\s+(?:add|install)\\b|go\\s+(?:get|install)\\s|gem\\s+install\\b|composer\\s+require\\b|dotnet\\s+add\\s+\\S+\\s+package\\b|dotnet\\s+add\\s+package\\b)";
-  const res = upgradeCommandPolicy(old, "commercial");
-  assert.deepEqual(res.updated, ["dependency-add"]);
-  assert.equal(res.policy.ask.find((r) => r.id === "dependency-add").pattern, cur.ask.find((r) => r.id === "dependency-add").pattern);
+  for (const shipped of [
+    "\\b(?:npm\\s+(?:i|install|add)\\s+(?!-)[^\\s;&|]|pnpm\\s+(?:add|install\\s+(?!-)[^\\s;&|])|yarn\\s+add\\b|bun\\s+(?:add|install\\s+(?!-)[^\\s;&|])|pip3?\\s+install\\s+(?!-r\\b|-e\\b|--requirement|\\.)\\S|uv\\s+(?:add|pip\\s+install)\\b|poetry\\s+add\\b|cargo\\s+(?:add|install)\\b|go\\s+(?:get|install)\\s|gem\\s+install\\b|composer\\s+require\\b|dotnet\\s+add\\s+\\S+\\s+package\\b|dotnet\\s+add\\s+package\\b)",
+    "\\b(?:npm\\s+(?:i|install|add)\\s+(?!-|\\d*[<>])[^\\s;&|]|pnpm\\s+(?:add|install\\s+(?!-|\\d*[<>])[^\\s;&|])|yarn\\s+add\\b|bun\\s+(?:add|install\\s+(?!-|\\d*[<>])[^\\s;&|])|pip3?\\s+install\\s+(?!-r\\b|-e\\b|--requirement|\\.|\\d*[<>])[^\\s;&|]|uv\\s+(?:add|pip\\s+install)\\b|poetry\\s+add\\b|cargo\\s+(?:add|install)\\b|go\\s+(?:get|install)\\s+(?!\\d*[<>])[^\\s;&|]|gem\\s+install\\b|composer\\s+require\\b|dotnet\\s+add\\s+\\S+\\s+package\\b|dotnet\\s+add\\s+package\\b)",
+  ]) {
+    old.ask.find((r) => r.id === "dependency-add").pattern = shipped;
+    const res = upgradeCommandPolicy(old, "commercial");
+    assert.deepEqual(res.updated, ["dependency-add"]);
+    assert.equal(res.policy.ask.find((r) => r.id === "dependency-add").pattern, cur.ask.find((r) => r.id === "dependency-add").pattern);
+  }
 });
 
 test("upgrade: shipped command rules are refreshed, edited ones kept, new ones added", () => {

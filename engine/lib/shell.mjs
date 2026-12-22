@@ -5,7 +5,7 @@
 // substitutions and the keywords that hide a command (`do`, `then`, `{`…) are all surfaced.
 import fs from "node:fs";
 import { WIN, UNKNOWN, path, homedir, tmpdir, rootOf } from "./paths.mjs";
-import { classSource } from "./glob.mjs";
+import { classSource, bracketExpression } from "./glob.mjs";
 
 export { toAbs } from "./paths.mjs";
 export { UNKNOWN };
@@ -703,16 +703,14 @@ function patternRegex(p) {
     else if (c === STAR) re += "[^/]*";
     else if (c === QMARK) re += "[^/]";
     else if (c === LB) {
-      const end = p.indexOf(RB, i + 1);
-      if (end === -1) {
+      const cls = bracketExpression(p, i, { open: LB, close: RB, plain: literal });
+      if (!cls) {
         re += "\\[";
         continue;
       }
-      let cls = p.slice(i + 1, end);
-      const neg = cls.startsWith("!") || cls.startsWith("^");
-      if (neg) cls = cls.slice(1);
-      re += classSource(`[${neg ? "^" : ""}${cls.replace(/[\\\]^]/g, "\\$&")}]`, "any");
-      i = end;
+      // a member only known at run time may be any character
+      re += p.slice(i, cls.end).includes(UNKNOWN) ? "[^/]" : classSource(cls.source, "any");
+      i = cls.end;
     } else if (c === RB) re += "\\]";
     else re += c.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
   }
