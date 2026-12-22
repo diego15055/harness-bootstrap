@@ -9,8 +9,8 @@ projects is `engine/VERSION`; `scaffold --upgrade` reads this file to tell users
 
 ### Added
 
-- CI for this repository: tests and guard fixtures on Linux (Node.js 18 to 26) and macOS; Windows is
-  reported without blocking. `.gitattributes` keeps LF line endings on every platform.
+- CI for this repository: tests and guard fixtures on Linux (Node.js 18 to 26), macOS and
+  Windows. `.gitattributes` keeps LF line endings on every platform.
 
 ### Fixed
 
