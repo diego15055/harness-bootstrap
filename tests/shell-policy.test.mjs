@@ -338,6 +338,71 @@ test("a reversed range in a class is judged instead of crashing the hook", () =>
   assert.throws(() => matchGlob("a", "[z-a]"), SyntaxError);
 });
 
+test("POSIX classes in a bracket expression are read as the shell reads them", () => {
+  const cases = [
+    ["deny", "cat .en[[:alpha:]]"],
+    ["deny", "cat .[[:lower:]]nv"],
+    ["deny", "cat .en[![:digit:]]"],
+    ["deny", "cat .en[[=v=]]"],
+    ["deny", "cat .en[[.v.]]"],
+    ["deny", "cat .en[[:alpha:][:digit:]]"],
+    ["deny", "cat .e[]n]v"],
+    ["deny", "bash -c 'cat .en[[:alpha:]]'"],
+    ["ask", "find . -name '.en[[:alpha:]]' -exec cat {} +"],
+    ["deny", "grep -r --include='.en[[:alpha:]]' A ."],
+    // forms the tools read apart, or leave open: every reading counts
+    ["deny", "cat .[[=ex=]nv"],
+    ["deny", "cat .[+-[:lower:]nv"],
+    ["deny", "cat .[[:e:]nv"],
+    ["deny", "cat .[[:digit:][=ex=]nv"],
+    ["deny", "cat .[:e]nv"],
+    ["deny", "cat .[[=:=]e]nv"],
+    ["deny", "cat .[^]nv"], // zsh: any character
+    ["deny", "cat .[!]nv"],
+    ["deny", "cat .[[:alpha:]]n[^]"],
+    ["deny", "cat .[[:alpha:]]n[!]"],
+    // quoting inside a class changes what it holds
+    ["deny", "cat .en['!'v]"],
+    ["deny", "cat .en[\\!v]"],
+    ["deny", "cat .en[!a'-'z]"],
+    // a value only known at run time may close a class
+    ["ask", "cat .en[$x"],
+    ["ask", "cat .en[q$x"],
+    // grep reads a "\\" or "/" inside a class that never closes a path segment here
+    ["deny", "grep -r --include='.en[\\\\v]' A ."],
+    ["deny", "grep -r --include='.en[/v]' A ."],
+    ["deny", "grep -r --include='.en\\v' A ."],
+    ["deny", "grep -r --include='.[[.e.]^\\]nv' A ."],
+    ["deny", "grep -r --exclude='[\\!]env' A ."],
+    // an exclusion only narrows when every tool reads its class alike
+    ["deny", "grep -r --exclude='[!]env' A ."],
+    ["deny", "grep -r --exclude='[^]*' A ."],
+    ["deny", "grep -r --exclude='.en[[:alpha:]]' A ."],
+    ["deny", "grep -r --exclude='[.env' A ."],
+    ["allow", "grep -r --exclude='.en[uvw]' --exclude='.env' A ."],
+    ["allow", "cat src/[[:lower:]].ts"],
+    ["allow", "cat .en[[:digit:]]"],
+    ["allow", "[[ -f src/a.ts ]] && echo ok"],
+    ["allow", "tr -d '[[:space:]]' < src/a.ts"],
+  ];
+  for (const [want, cmd] of cases) {
+    const r = decide(cmd);
+    assert.equal(r.decision, want, `${cmd} → ${JSON.stringify(r.hits)}`);
+  }
+  // ripgrep reads no such class, so an exclusion written with one excludes nothing
+  const open = project({ ignoreEnv: false });
+  assert.equal(decide("rg -uu -g '!.en[[:alpha:]]' A", open).decision, "deny");
+  // and closes a class at its first "]"
+  for (const glob of [".en[[:v:]", ".en[[=v=]", ".[[:e:]nv", ".[[=ex=]nv"]) {
+    assert.equal(decide(`rg -g '${glob}' A`, open).decision, "deny", glob);
+    assert.equal(decideSearch(open.ctx, open.pol, { include: [glob], content: true }, open.root).decision, "deny", glob);
+  }
+  for (const glob of [".en[\\\\v]", ".en[/v]"]) assert.equal(decide(`rg -uu -g '${glob}' A`, open).decision, "deny", glob);
+  assert.equal(decideReadGlobs(P.ctx, P.pol, [".en[[:alpha:]]"], P.root).decision, "deny");
+  assert.ok(matchGlob("log1", "log[[:digit:]]"));
+  assert.ok(!matchGlob("logs", "log[[:digit:]]"));
+});
+
 test("a name that holds brackets as written is judged as that file", () => {
   const p = project();
   write(p.root, { "app/[slug]/.env": "A=1\n", "app/[slug]/page.tsx": "x\n", "app/[user-id]/.env": "A=1\n", "app/[user-id]/page.tsx": "x\n" });

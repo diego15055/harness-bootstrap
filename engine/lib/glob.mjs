@@ -40,6 +40,72 @@ export function classSource(source, unreadable) {
   }
 }
 
+// POSIX classes as regex class members (ASCII)
+const POSIX = {
+  alnum: "A-Za-z0-9", alpha: "A-Za-z", ascii: "\\x00-\\x7f", blank: " \\t", cntrl: "\\x00-\\x1f\\x7f",
+  digit: "0-9", graph: "!-~", lower: "a-z", print: " -~", punct: "!-\\/:-@\\[-`{-~", space: "\\s",
+  upper: "A-Z", word: "A-Za-z0-9_", xdigit: "0-9A-Fa-f",
+};
+// A class with a known shape: plain members (no bracket, backslash or slash) and POSIX names.
+const CLASS = new RegExp(`^\\[(?![!^]\\])([!^]?)((?:\\[:(?:${Object.keys(POSIX).join("|")}):\\]|[^[\\]\\\\/])+)\\]`);
+
+/**
+ * The bracket expression opening at `s[i]` of a pattern taken from a command: {end, source, named,
+ * odd}, or null when no "]" can close it. Shells, find, grep and ripgrep agree on a class of plain
+ * members; `named` ones hold `[:alpha:]` and the like. Everything else (`[]`, `[!]`, `[=a=]`, a
+ * class left open) is `odd`: tools read it each their own way, so it stands for any run of
+ * characters up to the last "]" of the segment, which holds every reading.
+ */
+export function bracketExpression(s, i) {
+  const m = CLASS.exec(s.slice(i));
+  // a range ending in a class name is read differently too
+  if (m && !/.-\[:|:\]-./.test(m[2])) {
+    const body = m[2].replace(/\[:([a-z]+):\]|\^/g, (c, name) => (name ? POSIX[name] : "\\^"));
+    return { end: i + m[0].length - 1, source: `[${m[1] ? "^" : ""}${body}]`, named: m[2].includes("[:"), odd: false };
+  }
+  const slash = s.indexOf("/", i);
+  const end = s.lastIndexOf("]", slash === -1 ? s.length : slash);
+  return end > i ? { end, source: "[^/]*", named: false, odd: true } : null;
+}
+
+/**
+ * [regex source, last index] for the "[" at `g[i]` of a command's pattern, where a match widens what
+ * is judged: it must hold every file any tool could reach with it.
+ */
+export function wideClass(g, i) {
+  const cls = bracketExpression(g, i);
+  if (!cls) {
+    // left literal only if nothing later could close it (a "\" or "/" in it splits the segment here)
+    const end = g.lastIndexOf("]");
+    return end > i ? [".*", end] : ["\\[", i];
+  }
+  if (cls.odd) return [cls.source, cls.end];
+  // quoting, gone by now, can turn a "!" into a member and a range into three of them
+  const dashed = cls.source.includes("-") ? cls.source.replace("[", "[\\-") : cls.source;
+  const source = cls.source.startsWith("[^") ? "[^/]" : classSource(dashed, "any");
+  // ripgrep reads no POSIX class: it closes at the first "]" and wants the next one in the name
+  return [cls.named ? `(?:${source}|[^/]*\\])` : source, cls.end];
+}
+
+/** The same for the "[" of a glob in a command: an exclusion narrows what is judged instead. */
+function commandClass(g, i, unreadable) {
+  if (unreadable === "any") return wideClass(g, i);
+  const cls = bracketExpression(g, i);
+  // only a class every tool reads alike may take a file out
+  return cls && !cls.odd && !cls.named ? [classSource(cls.source, unreadable), cls.end] : ["(?!)", cls?.end ?? i];
+}
+
+/** The same for a glob written in the policy: a well-formed class, else the first "]" closes. */
+function policyClass(g, i) {
+  const known = bracketExpression(g, i);
+  if (known && !known.odd) return [classSource(known.source), known.end];
+  const end = g.indexOf("]", i + 2);
+  if (end === -1) return ["\\[", i];
+  let cls = g.slice(i + 1, end);
+  if (cls.startsWith("!")) cls = "^" + cls.slice(1);
+  return ["[" + cls.replace(/\\/g, "\\\\") + "]", end];
+}
+
 function compileOne(glob, unreadable) {
   const g = normalizePath(glob);
   let re = "";
@@ -67,14 +133,8 @@ function compileOne(glob, unreadable) {
     } else if (c === "?") {
       re += "[^/]";
     } else if (c === "[") {
-      const end = g.indexOf("]", i + 2);
-      if (end === -1) {
-        re += "\\[";
-        continue;
-      }
-      let cls = g.slice(i + 1, end);
-      if (cls.startsWith("!")) cls = "^" + cls.slice(1);
-      re += classSource("[" + cls.replace(/\\/g, "\\\\") + "]", unreadable);
+      const [source, end] = unreadable ? commandClass(g, i, unreadable) : policyClass(g, i);
+      re += source;
       i = end;
     } else if (c === "\u0000") {
       re += "\\{";
@@ -99,7 +159,11 @@ export function globToRegExps(glob, unreadable = "") {
 
 export function matchGlob(path, glob, unreadable) {
   const p = normalizePath(path);
-  return globToRegExps(glob, unreadable).some((re) => re.test(p));
+  const test = (g) => globToRegExps(g, unreadable).some((re) => re.test(p));
+  if (!unreadable || !glob.includes("\\")) return test(glob);
+  // in a command, "\" escapes for grep, find and ripgrep and separates on Windows: an exclusion
+  // written with one drops nothing, and an include with one and a class matches anything
+  return unreadable === "any" && (glob.includes("[") || test(glob) || test(glob.replace(/\\(.)/g, "$1")));
 }
 
 /** gitignore-like evaluation: later patterns win; `!pattern` re-excludes. */

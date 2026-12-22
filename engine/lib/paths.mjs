@@ -14,6 +14,8 @@ const DRIVE_MOUNT = /^(?:\/proc)?(?:\/cygdrive|\/mnt)?\/([A-Za-z])(?=\/|$)/;
 const TMP_MOUNT = /^\/tmp(?=\/|$)/;
 // a drive letter only known at run time: /$X, /cygdrive/$X, /mnt/$X
 const UNKNOWN_MOUNT = /^(?:(?:\/proc)?\/cygdrive|\/mnt)?\/[^/]*[\uE001-\uE00A][^/]*/;
+// a ":" between brackets belongs to a pattern ([:e], [[:alpha:]]): it opens no stream name
+const BRACKETED = /[\[\uE003].*[\]\uE004]/g;
 // Git Bash's "/" is the folder Git is installed in, at its usual places
 const GIT_ROOT = /^[A-Za-z]:\/(?:Program Files(?: \(x86\))?|Users\/[^/]+\/AppData\/Local\/Programs)\/Git(?=\/|$)/i;
 
@@ -95,7 +97,10 @@ function normalize(rest, root) {
       continue;
     }
     // Windows opens `.env.`, `.env ` and `.env::$DATA` as `.env`
-    if (WIN) part = part.replace(/:.*$/s, "").replace(/(?<=[^. ])[. ]+$/, "") || part;
+    if (WIN) {
+      const stream = part.replace(BRACKETED, (m) => "_".repeat(m.length)).indexOf(":");
+      part = (stream === -1 ? part : part.slice(0, stream)).replace(/(?<=[^. ])[. ]+$/, "") || part;
+    }
     out.push(part);
   }
   return root + out.join("/");

@@ -242,6 +242,15 @@ Check a decision without an agent: `node <h>/bin/harness.mjs policy <path> [--wr
   itself fails (Node missing, an engine file broken), the CLI exits 1 and the agent's own failure
   policy applies.
 - Tools that match no list and carry no command or path are allowed.
+- **Bracket expressions in commands** are read conservatively, not completely. These gaps are open;
+  they are in scope of [SECURITY.md](../SECURITY.md), not accepted behavior:
+  - a quoted `-` inside a class can hide a range, and a value known only at run time inside a class
+    that another `]` follows is not widened far enough;
+  - a `grep --include` class that opens with `]` and also holds a `/` is cut short;
+  - inline code that creates a new file in a folder such as `app/[slug]/` is judged as a glob only,
+    so a write rule can miss it (a redirect to the same path is caught).
+- **`grep --include` on macOS:** BSD grep also matches the pattern against the whole path, while the
+  policy matches it against the file name only.
 - **Dedupe coverage**: Grok Build payloads are recognised as `cursor` (they share the adapter).
   Agents without a payload fingerprint are never deduplicated.
 - **MCP policy**: `commands.json` `mcp.deny`/`mcp.ask` apply only when an agent routes an MCP tool
