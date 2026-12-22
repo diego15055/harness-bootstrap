@@ -68,15 +68,31 @@ export function bracketExpression(s, i) {
   return end > i ? { end, source: "[^/]*", named: false, odd: true } : null;
 }
 
-/** [regex source, last index] for the "[" of a command's glob, erring as `unreadable` says. */
-function commandClass(g, i, unreadable) {
+/**
+ * [regex source, last index] for the "[" at `g[i]` of a command's pattern, where a match widens what
+ * is judged: it must hold every file any tool could reach with it.
+ */
+export function wideClass(g, i) {
   const cls = bracketExpression(g, i);
-  // an exclusion narrows what is judged: only a class every tool reads alike may do that
-  if (unreadable === "none") return cls && !cls.odd && !cls.named ? [classSource(cls.source, unreadable), cls.end] : ["(?!)", cls?.end ?? i];
-  if (!cls) return ["\\[", i];
-  const source = classSource(cls.source, unreadable);
+  if (!cls) {
+    // left literal only if nothing later could close it (a "\" or "/" in it splits the segment here)
+    const end = g.lastIndexOf("]");
+    return end > i ? [".*", end] : ["\\[", i];
+  }
+  if (cls.odd) return [cls.source, cls.end];
+  // quoting, gone by now, can turn a "!" into a member and a range into three of them
+  const dashed = cls.source.includes("-") ? cls.source.replace("[", "[\\-") : cls.source;
+  const source = cls.source.startsWith("[^") ? "[^/]" : classSource(dashed, "any");
   // ripgrep reads no POSIX class: it closes at the first "]" and wants the next one in the name
   return [cls.named ? `(?:${source}|[^/]*\\])` : source, cls.end];
+}
+
+/** The same for the "[" of a glob in a command: an exclusion narrows what is judged instead. */
+function commandClass(g, i, unreadable) {
+  if (unreadable === "any") return wideClass(g, i);
+  const cls = bracketExpression(g, i);
+  // only a class every tool reads alike may take a file out
+  return cls && !cls.odd && !cls.named ? [classSource(cls.source, unreadable), cls.end] : ["(?!)", cls?.end ?? i];
 }
 
 /** The same for a glob written in the policy: a well-formed class, else the first "]" closes. */
@@ -143,7 +159,11 @@ export function globToRegExps(glob, unreadable = "") {
 
 export function matchGlob(path, glob, unreadable) {
   const p = normalizePath(path);
-  return globToRegExps(glob, unreadable).some((re) => re.test(p));
+  const test = (g) => globToRegExps(g, unreadable).some((re) => re.test(p));
+  if (!unreadable || !glob.includes("\\")) return test(glob);
+  // in a command, "\" escapes for grep, find and ripgrep and separates on Windows: an exclusion
+  // written with one drops nothing, and an include with one and a class matches anything
+  return unreadable === "any" && (glob.includes("[") || test(glob) || test(glob.replace(/\\(.)/g, "$1")));
 }
 
 /** gitignore-like evaluation: later patterns win; `!pattern` re-excludes. */

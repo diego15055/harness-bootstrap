@@ -5,7 +5,7 @@
 // substitutions and the keywords that hide a command (`do`, `then`, `{`…) are all surfaced.
 import fs from "node:fs";
 import { WIN, UNKNOWN, path, homedir, tmpdir, rootOf } from "./paths.mjs";
-import { classSource, bracketExpression } from "./glob.mjs";
+import { wideClass } from "./glob.mjs";
 
 export { toAbs } from "./paths.mjs";
 export { UNKNOWN };
@@ -696,7 +696,7 @@ export const hasGlob = (p) => GLOB_MARK.test(p);
 
 /** Regex source for a pattern: UNKNOWN is anything (slashes included), globs stay within a segment. */
 function patternRegex(p) {
-  // what bracketExpression reads, index for index: a quoted bracket is not syntax there
+  // what wideClass reads, index for index: a quoted bracket is not syntax there
   const typed = p.replace(/[[\]\\]/g, "\\").replaceAll(LB, "[").replaceAll(RB, "]").replaceAll(STAR, "*").replaceAll(QMARK, "?");
   let re = "";
   for (let i = 0; i < p.length; i++) {
@@ -705,15 +705,12 @@ function patternRegex(p) {
     else if (c === STAR) re += "[^/]*";
     else if (c === QMARK) re += "[^/]";
     else if (c === LB) {
-      const cls = bracketExpression(typed, i);
-      if (!cls) {
-        re += "\\[";
-        continue;
-      }
-      // a member only known at run time may be any character
-      const atRunTime = p.slice(i, cls.end).includes(UNKNOWN);
-      re += !atRunTime ? classSource(cls.source, "any") : cls.odd ? ".*" : "[^/]";
-      i = cls.end;
+      let [source, end] = wideClass(typed, i);
+      // a value only known at run time may close the class, or hold what does
+      const runtime = p.lastIndexOf(UNKNOWN);
+      if (runtime > i && (end === i || p.indexOf(UNKNOWN, i) < end)) [source, end] = [".*", Math.max(end, runtime)];
+      re += source;
+      i = end;
     } else if (c === RB) re += "\\]";
     else re += c.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
   }

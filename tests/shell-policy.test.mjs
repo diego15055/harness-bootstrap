@@ -361,6 +361,19 @@ test("POSIX classes in a bracket expression are read as the shell reads them", (
     ["deny", "cat .[!]nv"],
     ["deny", "cat .[[:alpha:]]n[^]"],
     ["deny", "cat .[[:alpha:]]n[!]"],
+    // quoting inside a class changes what it holds
+    ["deny", "cat .en['!'v]"],
+    ["deny", "cat .en[\\!v]"],
+    ["deny", "cat .en[!a'-'z]"],
+    // a value only known at run time may close a class
+    ["ask", "cat .en[$x"],
+    ["ask", "cat .en[q$x"],
+    // grep reads a "\\" or "/" inside a class that never closes a path segment here
+    ["deny", "grep -r --include='.en[\\\\v]' A ."],
+    ["deny", "grep -r --include='.en[/v]' A ."],
+    ["deny", "grep -r --include='.en\\v' A ."],
+    ["deny", "grep -r --include='.[[.e.]^\\]nv' A ."],
+    ["deny", "grep -r --exclude='[\\!]env' A ."],
     // an exclusion only narrows when every tool reads its class alike
     ["deny", "grep -r --exclude='[!]env' A ."],
     ["deny", "grep -r --exclude='[^]*' A ."],
@@ -384,6 +397,7 @@ test("POSIX classes in a bracket expression are read as the shell reads them", (
     assert.equal(decide(`rg -g '${glob}' A`, open).decision, "deny", glob);
     assert.equal(decideSearch(open.ctx, open.pol, { include: [glob], content: true }, open.root).decision, "deny", glob);
   }
+  for (const glob of [".en[\\\\v]", ".en[/v]"]) assert.equal(decide(`rg -uu -g '${glob}' A`, open).decision, "deny", glob);
   assert.equal(decideReadGlobs(P.ctx, P.pol, [".en[[:alpha:]]"], P.root).decision, "deny");
   assert.ok(matchGlob("log1", "log[[:digit:]]"));
   assert.ok(!matchGlob("logs", "log[[:digit:]]"));
