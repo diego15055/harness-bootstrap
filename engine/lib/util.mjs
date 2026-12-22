@@ -63,6 +63,16 @@ export function isDir(file) {
   }
 }
 
+/** Is the module at `metaUrl` the script node was started with? Holds through symlinks and any path. */
+export function isMainModule(metaUrl) {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(metaUrl));
+  } catch {
+    return false;
+  }
+}
+
 export function sha256(text) {
   return crypto.createHash("sha256").update(text).digest("hex");
 }

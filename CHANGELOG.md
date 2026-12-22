@@ -7,8 +7,15 @@ projects is `engine/VERSION`; `scaffold --upgrade` reads this file to tell users
 
 ## [Unreleased]
 
+### Added
+
+- CI for this repository: tests and guard fixtures on Linux (Node.js 18 to 26) and macOS; Windows is
+  reported without blocking. `.gitattributes` keeps LF line endings on every platform.
+
 ### Fixed
 
+- `detect.mjs` and `scaffold.mjs` printed nothing and exited 0 when the skill was reached through a
+  symlink; `detect.mjs` also did so when its path had spaces or non-ASCII characters, and on Windows.
 - A copy of this skill inside the project (`.agents/skills/harness-bootstrap/` or the same folder under
   `.claude`, `.cline`, `.cursor`, `.gemini`, `.github` or `.kiro`) is no longer treated as project
   code: detection does not list it as a component or count it as agent configuration, and guards do

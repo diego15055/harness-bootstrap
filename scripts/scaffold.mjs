@@ -13,7 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { readText, readJson, exists, isDir, sha256, today, isGitRepo, git, estimateTokens } from "../engine/lib/util.mjs";
+import { readText, readJson, exists, isDir, sha256, today, isGitRepo, git, estimateTokens, isMainModule } from "../engine/lib/util.mjs";
 import { TIERS, ARCHETYPES, BUILTIN_ALIASES, evalWhen, factsFromConfig, tierRank } from "../engine/lib/config.mjs";
 import { parseRules, validateRules, ID_RE, LEVELS } from "../engine/lib/rules.mjs";
 import { defaultPathPolicy, defaultCommandPolicy, upgradeCommandPolicy } from "../engine/lib/policy.mjs";
@@ -712,8 +712,7 @@ function printResult(res) {
 }
 
 // ── CLI ────────────────────────────────────────────────────────────────────────────────────────
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMain) {
+if (isMainModule(import.meta.url)) {
   const a = args(process.argv.slice(2));
   const root = path.resolve(a.root || process.cwd());
   let res;

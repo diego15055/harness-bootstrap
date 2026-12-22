@@ -9,7 +9,7 @@
 // and a pre-harness maturity score. Never writes to the target repository.
 import fs from "node:fs";
 import path from "node:path";
-import { listFiles, isBootstrapSkill, readText, readJson, exists, isDir, isGitRepo, git, parseArgs, writeFileSafe } from "../engine/lib/util.mjs";
+import { listFiles, isBootstrapSkill, readText, readJson, exists, isDir, isGitRepo, git, parseArgs, writeFileSafe, isMainModule } from "../engine/lib/util.mjs";
 import { extractImports } from "../engine/lib/imports.mjs";
 
 const HARNESS_OWN = /^harness\/(bin|lib|guards|evals|policy|state|ci)\//;
@@ -1046,8 +1046,7 @@ export function planDraft(inv) {
   };
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname);
-if (isMain) {
+if (isMainModule(import.meta.url)) {
   const { flags } = parseArgs(process.argv.slice(2));
   if (flags.help || flags.h) {
     process.stdout.write("usage: node scripts/detect.mjs [--root <dir>] [--format json|text|plan] [--out <file>]\n  --format plan   draft plan.json for scaffold (review it with the user at gate G1)\n");

@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { tmpDir, write, run, gitInit, detectCli } from "./helpers.mjs";
+import fs from "node:fs";
+import path from "node:path";
+import { tmpDir, write, run, node, gitInit, detectCli, ROOT } from "./helpers.mjs";
 
 test("detect suggests layers that describe the folders as they are", { timeout: 60_000 }, () => {
   const root = tmpDir("hb-layers-");
@@ -63,4 +65,17 @@ test("detect ignores a copy of this skill inside the project, but not other skil
   assert.deepEqual(inventory(skill(".agents/skills/harness-bootstrap"), false), inventory({}, false), "without git");
   assert.notDeepEqual(inventory(skill(".agents/skills/harness-bootstrap-extra")).files, plain.files);
   assert.notDeepEqual(inventory(skill("tools/skills/harness-bootstrap")).files, plain.files);
+});
+
+test("the scripts run from a path with spaces and through a link to the skill", { timeout: 60_000 }, () => {
+  const spaced = path.join(tmpDir("hb-path-"), "my skills é", "harness-bootstrap");
+  for (const dir of ["engine", "scripts"]) fs.cpSync(path.join(ROOT, dir), path.join(spaced, dir), { recursive: true });
+  const linked = path.join(tmpDir("hb-link-"), "harness-bootstrap");
+  fs.symlinkSync(ROOT, linked, "junction"); // "junction" needs no privilege on Windows; ignored elsewhere
+  for (const dir of [spaced, linked]) {
+    for (const script of ["detect", "scaffold"]) {
+      const r = node([path.join(dir, "scripts", `${script}.mjs`), "--help"]);
+      assert.match(r.out, /^usage: /, `${script} from ${dir}`);
+    }
+  }
 });

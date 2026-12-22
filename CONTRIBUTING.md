@@ -12,6 +12,9 @@ npm test         # unit + end-to-end suites (no install step: there are no depen
 npm run eval     # every core guard against its fixtures
 ```
 
+CI (`.github/workflows/ci.yml`) runs both commands on Linux with every supported Node.js line and on
+macOS. The `ci` job must pass. Windows also runs, but does not block yet.
+
 End-to-end tests scaffold throwaway repositories in the OS temp directory; they never touch this one.
 
 ## Quality bar for every change
