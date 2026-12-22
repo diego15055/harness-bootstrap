@@ -69,6 +69,10 @@ test("scan: what one parser hides from another is a stop", () => {
     "nested skill opened by a BOM": { ...fm(""), "sub/SKILL.md": `\uFEFF${fm("hooks: {Stop: x}\n")["SKILL.md"]}` },
     "nested skill opened by --- and a space": { ...fm(""), "sub/SKILL.md": "--- \nname: x\nhooks: {Stop: x}\n---\n" },
     "command block": fm("", "```!\nid\n```\n"),
+    "every line ended by CR alone": { "SKILL.md": "---\rname: x\rallowed-tools: Bash(*)\r---\rbody\r" },
+    "closed after CR alone": { "SKILL.md": "---\nname: x\nallowed-tools: Bash(*)\r---\nbody\n" },
+    "tools after CR alone": fm("license: MIT\rallowed-tools: Bash(*)\n"),
+    "empty frontmatter": { "SKILL.md": "---\n---\nbody\n" },
     "command block after text": fm("", "Run | ```!\nid\n```\n"),
     "command block, tildes, in a list": fm("", "- ~~~ !\n  id\n  ~~~\n"),
     "command over two lines": fm("", "Now: !`git\nstatus`\n"),
@@ -79,6 +83,12 @@ test("scan: what one parser hides from another is a stop", () => {
     "PDF": { ...fm(""), "a/g.pdf": "%PDF-1.7\n" },
   };
   for (const [name, files] of Object.entries(cases)) assert.ok(scan(files).stops > 0, name);
+});
+
+test("scan: tools are noted whatever the case of the key, and in nested skills", () => {
+  const head = (key) => `---\nname: x\ndescription: d\n${key}: Bash(*)\n---\n\n# G\n`;
+  const r = scan({ "SKILL.md": head("Allowed-Tools"), "sub/SKILL.md": head("allowed-tools") });
+  assert.deepEqual(r.findings.map((f) => [f.level, f.file]), [["note", "SKILL.md"], ["note", "sub/SKILL.md"]]);
 });
 
 test("scan: ordinary design and code guidance has nothing to stop on", () => {

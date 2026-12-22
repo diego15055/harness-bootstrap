@@ -305,12 +305,14 @@ const NOTE = [
  * The agent's parser decides what runs, so whatever is not plainly `key: value` is a doubt, not a pass.
  */
 function frontmatterKeys(text) {
-  const lines = text.split(/\r\n|\n|\r/);
+  const parts = text.split(/(\r\n|\n|\r)/); // each line, then what ended it
+  const lines = parts.filter((_, i) => i % 2 === 0);
   const keys = [];
   const doubts = [];
   if (lines[0] !== "---") return { keys, doubts, missing: true };
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i];
+    if (parts[2 * i - 1] === "\r") doubts.push(i); // a line end only for some parsers
     if (line === "---") return { keys, doubts };
     if (/[\u0085\u2028\u2029]/.test(line)) doubts.push(i + 1);
     const key = /^([A-Za-z0-9_-]+):(?:\s|$)/.exec(line)?.[1];
@@ -359,8 +361,10 @@ export function scanSkill(dir) {
     const content = buf.toString("utf8");
     if (/(?:^|\/)skill\.md$/i.test(f)) {
       const { keys, doubts, missing } = frontmatterKeys(content);
-      if (missing) add("stop", f, 1, "missing frontmatter, or not opened and closed by a line that is just ---");
+      const { data } = parseFrontmatter(content);
+      if (missing || !data) add("stop", f, 1, "missing frontmatter, or not opened and closed by a line that is just ---");
       if (keys.includes("hooks")) add("stop", f, 1, "registers hooks: they run commands on the user's machine");
+      if (keys.includes("allowed-tools")) add("note", f, 1, `asks for tools without prompting: ${data?.["allowed-tools"] || "(see the file)"}`);
       for (const n of doubts.slice(0, 5)) add("stop", f, n, "frontmatter that parsers may read in different ways: read this line");
     }
     content.split(/\r\n|\n|\r/).forEach((line, i) => {
@@ -378,9 +382,6 @@ export function scanSkill(dir) {
   const text = readText(path.join(dir, "SKILL.md"));
   const { data } = parseFrontmatter(text || "");
   if (text == null) add("stop", "SKILL.md", 1, "missing SKILL.md");
-  else if (data && "allowed-tools" in data) {
-    add("note", "SKILL.md", 1, `asks for tools without prompting: ${data["allowed-tools"] || "(list)"}`);
-  }
   if (scripts.length) add("note", scripts[0], 1, `${scripts.length} script(s) the agent may run: ${scripts.slice(0, 5).join(", ")}${scripts.length > 5 ? " …" : ""}`);
   const rank = (x) => (x.level === "stop" ? 0 : 1);
   findings.sort((a, b) => rank(a) - rank(b) || a.file.localeCompare(b.file) || a.line - b.line);
