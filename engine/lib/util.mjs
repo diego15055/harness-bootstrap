@@ -284,5 +284,7 @@ export function parseArgs(argv) {
 
 const VALUE_FLAGS = new Set([
   "format", "base", "component", "agent", "cmd", "root", "file", "title", "level", "scope", "out", "limit", "id", "plan",
+  "role", "why", "applies", "when", "yields", "audit", "by", "accept",
+  "notes", "reason", "steps", "sizes",
 ]);
 const SHORT = { h: "help", q: "quiet", v: "verbose" };

@@ -11,6 +11,24 @@ projects is `engine/VERSION`; `scaffold --upgrade` reads this file to tell users
 
 - CI for this repository: tests and guard fixtures on Linux (Node.js 18 to 26), macOS and
   Windows. `.gitattributes` keeps LF line endings on every platform.
+- **Skillset: third-party skills, approved and pinned.** `scripts/skillset.mjs` proposes reviewed skills and
+  UI kits for a plan (React and Next.js so far); the plan's `skillset` lists what the user approved;
+  `harness/skillset.json` records why, where, the commit and the content hash, which `harness check`
+  verifies offline. New commands: `harness skills`, `skills scan`, `skills adopt`, `skills decline`.
+- **`harness look`: screens are seen before the work is done.** Screenshots of the local app at a phone and
+  a desktop size with a browser already on the machine, and a `look` step in `verify` for new projects
+  with a UI. Existing projects turn it on by adding `"look"` to `verify.steps`.
+- Command policy rule `skill-install` (ask): installing or updating agent skills or plugins.
+- Rule FE-UX-07: look at the rendered screen before calling it done.
+
+### Changed
+
+- A new product with a UI needs `ux.kit` and a concrete `ux.concept` (hex palette, type, layout, signature)
+  in its plan, or `ux.system`. Plans without them are rejected with the reason.
+- FE-CRAFT-01, 02 and 04 and the `frontend-craft` skill ask for a visual identity and a second pass over the
+  rendered result, where they used to list prohibitions. In our benchmark (one pair
+  per round) the build that followed the old rules had plainer screens than the one without a harness; with
+  these, the blind reviewer scored its interface higher.
 
 ### Fixed
 

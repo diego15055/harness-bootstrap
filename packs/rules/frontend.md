@@ -1,6 +1,6 @@
 # Frontend, UI craft and accessibility
 
-Rules for user-facing clients — web, mobile and desktop UI: component reuse, visual craft (anti "AI slop"), UX states, WCAG 2.2 AA accessibility, web performance and client-side security. Activated for `web-frontend`, `mobile-app` and `desktop-app` components; web-only rules activate for `web-frontend` (and `desktop-app` where the UI runs in a webview). The chosen visual direction lives in the project's `frontend-craft` skill and its ADR.
+Rules for user-facing clients — web, mobile and desktop UI: component reuse, visual craft, UX states, WCAG 2.2 AA accessibility, web performance and client-side security. Activated for `web-frontend`, `mobile-app` and `desktop-app` components; web-only rules activate for `web-frontend` (and `desktop-app` where the UI runs in a webview). The chosen visual direction lives in the project's `frontend-craft` skill and its ADR.
 
 ## Component system
 
@@ -52,24 +52,24 @@ Each kit component has catalog entries (Storybook, Ladle, Histoire, Compose `@Pr
 
 ## Visual craft
 
-### FE-CRAFT-01 · MUST · No generic AI aesthetic: default gradients, glow and template decoration are banned
+### FE-CRAFT-01 · MUST · Every screen carries the product's own visual concept, not a template's
 - scope: @ui
 - verify: skill:frontend-craft, review
 - tier: mvp
 - when: archetype:web-frontend|archetype:mobile-app|archetype:desktop-app
-- tags: craft, anti-slop
+- tags: craft, identity
 
-Forbidden unless the visual-direction ADR explicitly adopts it: purple→indigo→cyan or rainbow gradients, gradient text, neon glow shadows, glassmorphism on content surfaces, pure `#000` backgrounds with flat gray cards, emoji as icons, mixed icon sets, icons in colored circles as decoration, card-inside-card nesting, decorative blobs and stock 3D shapes. Apply the direction recorded in `frontend-craft`: layered neutral surfaces, one brand accent, one icon set at consistent size and stroke, elevation from tokens (1 px border or one soft shadow). Exception: gradients that belong to an established brand identity, recorded in the ADR.
+Build from the concept in `frontend-craft`: with the logo covered, a screenshot should still show its palette, type, layout idea and signature. Before coding a screen, write one line on how the concept appears in it. Then ask whether the result would fit any other product, and rework what would. The usual tells: cream with a serif and terracotta, near-black with one neon accent, purple gradients, rows of identical rounded cards, icons in colored circles, emoji as icons. Each is fine when the brand or the subject asks for it. No concept recorded yet: agree on one before the first screen. Exception: a product that already has a design system follows it.
 
-### FE-CRAFT-02 · MUST · Color follows 60-30-10: neutral base, one brand color, semantic colors only for status
+### FE-CRAFT-02 · MUST · Color does a job: identity, emphasis or state readable at a glance
 - scope: @ui
-- verify: lint:stylelint, skill:frontend-craft, review
+- verify: skill:frontend-craft, review
 - refs: WCAG 2.2 SC 1.4.1
 - tier: commercial
 - when: archetype:web-frontend|archetype:mobile-app|archetype:desktop-app
 - tags: craft, color
 
-About 60% neutral surfaces, 30% secondary neutrals and text, at most 10% brand accent — reserved for the primary action, focus and key highlights. Exactly one brand hue (with its tints and shades). `success`, `warning`, `danger` and `info` appear only to communicate status, never for decoration or categories; categories use neutral badges. Status is never conveyed by color alone: pair it with text or an icon. Exception: data visualizations, which use a separate categorical/sequential palette defined in tokens and tested for contrast.
+Give the identity color room: it may own a header, a panel or a whole state, not only a button. States that people compare — paid or overdue, mine or someone else's, waiting or done — differ by fill or shape and can be told apart without reading labels. One hue keeps one meaning across the product; danger stays reserved for risk. Color never carries meaning alone: add text, an icon or a pattern. Neutrals carry long text. Exception: data visualizations use their own categorical or sequential palette, defined in tokens and tested for contrast.
 
 ### FE-CRAFT-03 · MUST · Screens show real domain content, not template filler
 - scope: @ui
@@ -80,7 +80,7 @@ About 60% neutral surfaces, 30% secondary neutrals and text, at most 10% brand a
 
 No "hero + tagline + three icon cards" layouts, no lorem ipsum, "John Doe", "Acme" or round fake numbers in shipped screens or demos. Show the product's real artifacts: actual workflows, realistic records, plausible values and edge cases (long names, zero, very large numbers, missing optional fields). Keep realistic fixtures in one place (factories, seed data, `fixtures/`) and reuse them in catalogs, tests and previews. Exception: prototypes may use placeholders only if they are visibly labeled as such.
 
-### FE-CRAFT-04 · MUST · Typography follows a defined scale with a real hierarchy
+### FE-CRAFT-04 · MUST · Typography follows a defined scale with a visible hierarchy
 - scope: @ui
 - verify: lint:stylelint, skill:frontend-craft, review
 - refs: WCAG 2.2 SC 1.4.12
@@ -88,7 +88,7 @@ No "hero + tagline + three icon cards" layouts, no lorem ipsum, "John Doe", "Acm
 - when: archetype:web-frontend|archetype:mobile-app|archetype:desktop-app
 - tags: craft, typography
 
-Use only the token type scale: 5–7 sizes, 2–3 weights, at most two families (plus mono where needed). Each screen has one clear title; headings use tighter tracking and line height; body text stays 14–18 px (inputs ≥ 16 px on mobile web to avoid zoom); labels are smaller and medium weight; no all-caps paragraphs. Prose lines stay within 45–75 characters. Layouts survive WCAG text-spacing overrides without clipping. Exception: marketing display type, still drawn from tokens.
+Type comes from the token scale: a few sizes with clear steps, at most two families (plus mono where needed). In a screenshot shrunk to a third, the most important thing on the screen — a price, a time, a name, a title — still stands out by size or weight; if everything is medium, the scale is too flat. Body text stays 14–18 px (inputs ≥ 16 px on mobile web to avoid zoom), prose lines 45–75 characters, no all-caps paragraphs. Layouts survive WCAG text-spacing overrides without clipping. Exception: marketing display type, still drawn from tokens.
 
 ### FE-CRAFT-05 · MUST · Numbers, prices, times and table figures use tabular numerals
 - scope: @ui
@@ -178,6 +178,15 @@ Build the smallest viewport first; layouts work from 320 CSS px wide without hor
 - tags: ux, routing, deep-links
 
 Filters, search, sort, pagination, the selected tab and the open entity are encoded in the URL path or query, so reload, back/forward, deep links and sharing reproduce the view. Parse and validate URL parameters as untrusted input with defaults for invalid values. Never put secrets or personal data in URLs; use opaque IDs. Ephemeral UI state (hover, unsaved drafts) stays local. Exception: flows where URL state would leak sensitive context, documented in the feature.
+
+### FE-UX-07 · MUST · Look at the rendered screen, on a phone and a desktop size, before calling it done
+- scope: @ui
+- verify: hook:stop, skill:frontend-craft, review
+- tier: mvp
+- when: archetype:web-frontend|archetype:mobile-app|archetype:desktop-app
+- tags: ux, visual-check
+
+Tests cannot tell that a screen is ugly, cramped, empty or confusing. Run the app with realistic data, take pictures with `node harness/bin/harness.mjs look <local url> <routes>` (or `look record <images>` for a simulator or another tool), open every one, fix what you see, and close with `look done --notes`. Include the states that matter: empty, full, error, long names. `verify` fails while a changed screen was not seen. Exception: nowhere to render it — `look skip --reason`, and tell the user the screens were not seen.
 
 ## Accessibility (WCAG 2.2 AA)
 

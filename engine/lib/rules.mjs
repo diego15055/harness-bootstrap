@@ -214,7 +214,8 @@ function packPriority(archetypes) {
 
 export function renderRule(r) {
   const verify = r.verify.join(" · ");
-  return `### ${r.id} · ${r.level} · ${r.title}\nverify: ${verify}\n${r.body}\n`;
+  const yields = r.yieldsTo?.length ? `\nyields to: skill ${r.yieldsTo.join(", ")} — follow the skill where they disagree` : "";
+  return `### ${r.id} · ${r.level} · ${r.title}\nverify: ${verify}${yields}\n${r.body}\n`;
 }
 
 /**
@@ -222,7 +223,7 @@ export function renderRule(r) {
  * titles, then bare IDs grouped by file — nothing is silently dropped and output stays bounded.
  * Project-wide (@all) rules are listed in the entry file, so they appear here by ID only unless --full.
  */
-export function renderRulesFor(paths, matched, config, { budget, full = false, header = true } = {}) {
+export function renderRulesFor(paths, matched, config, { budget, full = false, header = true, skills = [] } = {}) {
   const limit = full ? Infinity : budget ?? config.rules?.budgetTokens ?? 1500;
   const comps = [...new Set(paths.map((p) => componentFor(p, config)).filter(Boolean).map((c) => `${c.name} (${c.archetype})`))];
   const isGlobal = (r) => resolveScope(r.scope, config).globs.includes("**");
@@ -234,6 +235,7 @@ export function renderRulesFor(paths, matched, config, { budget, full = false, h
     text += `# Rules for ${where}${comps.length ? ` — component: ${comps.join(", ")}` : ""}\n`;
     text += `${matched.length} rules (${LEVELS.map((l) => `${matched.filter((r) => r.level === l).length} ${l}`).join(", ")}), most relevant first. MUST = blocking; SHOULD = deviation needs a stated reason.\n\n`;
   }
+  if (skills.length) text += `## Load these skills first\n${skills.map((s) => `- **${s.name}** (${s.role}) — ${s.loadWhen}`).join("\n")}\n\n`;
   let used = estimateTokens(text);
   const bodies = [];
   const rest = [];

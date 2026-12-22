@@ -35,9 +35,9 @@ test("greenfield: install, check, hooks, sync idempotency, upgrade", { timeout: 
   assert.equal(harness(root, ["eval"]).code, 0);
 
   // rules-for: the project rule first, the ai-llm pack not in front for a non-LLM path
-  const rf = harness(root, ["rules-for", "services/api/src/application/book-slot.ts"]).stdout;
+  const rf = harness(root, ["rules-for", "services/api/src/application/start-repair.ts"]).stdout;
   const first = /^### (\S+)/m.exec(rf)?.[1];
-  assert.equal(first, "DOM-BOOK-01");
+  assert.equal(first, "DOM-QUOTE-01");
   assert.doesNotMatch(rf.split("## Also applies")[0], /### AI-LLM-/);
   assert.match(harness(root, ["rules-for", "--id", "SEC-SECRET-01"]).stdout, /### SEC-SECRET-01/);
 

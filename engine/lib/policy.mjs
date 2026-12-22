@@ -66,7 +66,7 @@ export function defaultPathPolicy(harnessRel = "harness", tier = "commercial") {
       ],
       ask: [
         "AGENTS.md", "**/AGENTS.md", "CLAUDE.md", "GEMINI.md", `${h}config.json`, `${h}rules/**`, `${h}skills/**`,
-        "docs/adr/**", ".github/workflows/**", ".gitlab-ci.yml", ".mcp.json", ".cursor/mcp.json", ".vscode/mcp.json",
+        `${h}skillset.json`, "skills-lock.json", "docs/adr/**", ".github/workflows/**", ".gitlab-ci.yml", ".mcp.json", ".cursor/mcp.json", ".vscode/mcp.json",
         // ignore files hide paths from agents; sync manages a block in them
         ".cursorignore", ".geminiignore", ".devinignore", ".kiroignore", ".clineignore", ".aiderignore", ".aider.conf.yml",
       ],
@@ -115,6 +115,19 @@ const DEPENDENCY_ADD = `\\b(?:${[
   "dotnet\\s+add\\s+package\\b",
 ].join("|")})`;
 
+// Bringing in a skill brings in instructions the agent will obey, and often scripts: a person decides.
+// Runners (`npx`, `pnpm dlx`…) are stripped before this is matched, versions (`skills@1.2.3`) are not.
+const SKILL_CLI = "(?:skills|add-skill|openskills|clawhub)(?:@.*)?";
+const SKILL_INSTALL = `^(?:${[
+  "\\S*\\bskills(?:@\\S+)?[\"']?\\s(?:[^;&|]*\\s)?(?:a|add|i|install|experimental_install|sync|experimental_sync|update|upgrade|use)(?=\\s|$)",
+  "\\S*\\badd-skill(?:@\\S+)?[\"']?\\s+\\S",
+  "\\S*\\b(?:openskills|clawhub)(?:@\\S+)?[\"']?\\s(?:[^;&|]*\\s)?(?:i|install|sync|update)(?=\\s|$)",
+  "\\S*\\bgh\\s+skills?\\s(?:[^;&|]*\\s)?(?:add|install|update|upgrade)(?=\\s|$)",
+  "\\S*\\bapm\\s(?:[^;&|]*\\s)?(?:add|i|install|update|upgrade)(?=\\s|$)",
+  "\\S*\\bclaude\\s+plugins?\\s+(?:i|install|update|marketplace\\s+(?:add|update))(?=\\s|$)",
+  "[^;&|]*\\bharness(?:\\.mjs)?[\"']?\\s+[\"']?skills[\"']?\\s(?!\\s*(?:list|scan|decline)\\s)(?:[^;&|]*\\s)?[\"']?adopt[\"']?(?=\\s|$)",
+].join("|")})`;
+
 export function defaultCommandPolicy(tier = "commercial") {
   const deny = [
     { id: "rm-catastrophic", command: "rm", pattern: "\\brm\\s+(?:-{1,2}[\\w-]+\\s+)*(?:/|~|~/|\\$HOME|\\$\\{HOME\\}|/\\*|\\*|\\.|\\./|\\.\\.)(?:\\s|$)", reason: "Recursive deletion of a root, home or working directory." },
@@ -137,6 +150,7 @@ export function defaultCommandPolicy(tier = "commercial") {
     { id: "publish", pattern: "\\b(?:npm|pnpm|yarn|bun)\\s+publish\\b|\\bcargo\\s+publish\\b|\\btwine\\s+upload\\b|\\bgem\\s+push\\b|\\bdocker\\s+push\\b|\\bgh\\s+release\\s+create\\b|\\bpoetry\\s+publish\\b", reason: "Publishing an artifact." },
     { id: "k8s-mutate", command: "kubectl", pattern: "\\bkubectl\\s+(?:apply|delete|create|edit|patch|replace|scale|rollout|drain|cordon|taint|exec)\\b", reason: "Mutating a cluster." },
     { id: "iac-apply", command: "terraform|tofu|terragrunt|pulumi|cdk|serverless|sam", pattern: "\\b(?:terraform|tofu|terragrunt)\\s+(?:apply|import|state\\s+(?:rm|mv|push))\\b|\\bpulumi\\s+up\\b|\\bcdk\\s+deploy\\b|\\bserverless\\s+deploy\\b|\\bsam\\s+deploy\\b", reason: "Applying infrastructure changes." },
+    { id: "skill-install", command: `${SKILL_CLI}|gh|apm|claude|node|harness(?:\\.mjs)?`, pattern: SKILL_INSTALL, reason: "Third-party skills are instructions the agent obeys, and may carry scripts. Tell the user the source, the commit and what it does; adopt it only after they agree (skill harness-evolve)." },
     { id: "sudo", pattern: "(?:^|[;&|]\\s*)sudo\\b", reason: "Privilege escalation." },
     { id: "env-dump", pattern: "(?:^|[;&|]\\s*)(?:printenv|env|set|export\\s+-p)\\s*(?:$|[;&|])", reason: "Dumping the environment can expose secrets into the transcript." },
   ];

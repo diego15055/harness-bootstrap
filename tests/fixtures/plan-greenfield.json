@@ -1,6 +1,6 @@
 {
   "mode": "greenfield",
-  "project": { "name": "acme-booking", "summary": "Multi-tenant booking SaaS for clinics: patients book, staff manage schedules.", "tier": "commercial", "languages": { "code": "en", "docs": "pt-BR", "conversation": "pt-BR" } },
+  "project": { "name": "acme-repairs", "summary": "Multi-tenant SaaS for repair shops: customers approve quotes, staff run the jobs.", "tier": "commercial", "languages": { "code": "en", "docs": "pt-BR", "conversation": "pt-BR" } },
   "components": [
     { "name": "web", "path": "apps/web", "archetype": "web-frontend", "stack": ["typescript", "next", "react", "tailwindcss"], "dependsOn": ["contracts"], "commands": { "lint": "pnpm --filter web lint", "typecheck": "pnpm --filter web typecheck", "test": "pnpm --filter web test", "build": "pnpm --filter web build" },
       "layers": [ { "name": "features", "path": "src/features", "mayImport": ["kit", "tokens"] }, { "name": "kit", "path": "src/components/ui", "mayImport": ["tokens"] }, { "name": "tokens", "path": "src/styles/tokens", "mayImport": [] } ] },
@@ -14,8 +14,20 @@
   "agents": { "enabled": ["claude", "codex", "cursor", "copilot", "gemini", "antigravity"] },
   "ci": { "provider": "github", "sarif": true },
   "rules": { "custom": [
-    { "id": "DOM-BOOK-01", "level": "MUST", "title": "A slot holds at most one confirmed booking", "scope": ["@component:api"], "verify": ["test:**/*.race.test.*", "review"], "origin": "PROJECT-BRIEF business_invariants", "body": "Enforce with an exclusion constraint on (tenant_id, slot range) where status = confirmed; map the violation to 409. A race test proves two concurrent confirmations yield one success." }
+    { "id": "DOM-QUOTE-01", "level": "MUST", "title": "A repair starts only after the customer approves its quote", "scope": ["@component:api"], "verify": ["test:**/*.race.test.*", "review"], "origin": "PROJECT-BRIEF business_invariants", "body": "The transition to in_repair runs in one transaction that checks an approved quote with the same total; anything else is a conflict. A race test proves that a quote edited while it is being approved never starts the repair." }
   ] },
-  "brief": { "answers": [ { "id": "purpose", "question": "Purpose", "answer": "Clinics let patients self-book", "origin": "user" } ], "scopeIn": "booking, schedules, reminders", "scopeOut": "payments, telehealth", "approvedBy": "Product owner" },
-  "ux": { "direction": "Clinical Calm / Trust — reassuring, legible, unhurried; regular density.", "tokens": "packages/ui/tokens.json (DTCG)" }
+  "brief": { "answers": [ { "id": "purpose", "question": "Purpose", "answer": "Repair shops quote, track and deliver jobs without phone calls", "origin": "user" } ], "scopeIn": "quotes, jobs, customer messages", "scopeOut": "payments, parts purchasing", "approvedBy": "Product owner" },
+  "ux": {
+    "direction": "Precise and hands-on: read from across the bench, used with one thumb.",
+    "concept": {
+      "subject": "Technicians at a bench with their hands full, and customers waiting to hear a price",
+      "palette": { "bench": "#E9ECE6", "ink": "#1B211E", "tag": "#F2C230", "steel": "#5B6B70", "delivered": "#1F7A4D", "risk": "#B3261E" },
+      "type": "Barlow Condensed for job numbers and statuses, Barlow for everything else",
+      "layout": "Phone: one job, its next action under the thumb. Desktop: jobs grouped by who has to act, the open one pinned beside them with parts and messages",
+      "signature": "The paper tag that hangs on the machine: every job is one, its number readable from across the bench",
+      "rejected": "A row of totals above a table: nobody at a bench reads totals first"
+    },
+    "kit": ["React Aria Components: dialog, menu and combobox behavior, styled with our tokens"],
+    "tokens": "packages/ui/tokens.json (DTCG)"
+  }
 }

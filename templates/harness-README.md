@@ -8,6 +8,7 @@ node harness/bin/harness.mjs status                 # session briefing
 node harness/bin/harness.mjs rules-for <paths…>     # rules for the files you will touch
 node harness/bin/harness.mjs verify [--fast]        # Definition of Done (check · guard · lint · typecheck · test · build)
 node harness/bin/harness.mjs guard --changed        # guards on changed files
+node harness/bin/harness.mjs look <local url> [/…]  # screenshots of the running app, to judge before "done"
 node harness/bin/harness.mjs doctor                 # health and maturity score
 node harness/bin/harness.mjs help                   # everything else
 ```
@@ -19,6 +20,7 @@ node harness/bin/harness.mjs help                   # everything else
 | `rules/*.md` | project | atomic rules; pack rules are tracked in `.packs.json` |
 | `skills/<name>/` | project | canonical skills, mirrored into agent folders by `sync` |
 | `guards/*.mjs`, `evals/<id>/` | project | project guards with fixtures |
+| `skillset.json` | project (protected) | approved third-party skills: why, where, reviewed commit and content hash |
 | `policy/*.json` | project (protected) | path and command policy for agents |
 | `baseline.json` | project (protected) | accepted pre-existing findings; may only shrink |
 | `state/.cache/` | local | git-ignored session state |
@@ -29,8 +31,8 @@ run `node harness/bin/harness.mjs sync` and `check`.
 ## Rule format (`rules/*.md`)
 
 ```markdown
-### APP-BOOK-01 · MUST · A slot holds at most one confirmed booking
-- scope: @component:api, services/api/src/booking/**
+### APP-QUOTE-01 · MUST · A repair starts only after the customer approves its quote
+- scope: @component:api, services/api/src/repairs/**
 - verify: test:**/*.race.test.*, guard:<id>, review
 - refs: real standards only (optional)
 - origin: ADR-0007 (optional)

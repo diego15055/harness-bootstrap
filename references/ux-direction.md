@@ -1,107 +1,93 @@
-# UX direction: visual directions, anti-slop catalogue, design-skill composition
+# Visual direction: from a mood to a concept somebody can judge
 
 Guidance (not rules) for the interview's UX block, for brownfield UI audits, and for generating the
 project's `frontend-craft` skill. Load it only when a component has a UI archetype (`web-frontend`,
 `mobile-app`, `desktop-app`, or `game` menus). The enforceable invariants are the `FE-*` rules in
-`packs/rules/frontend.md`; this file helps decide what the tokens and screens should look like.
+`packs/rules/frontend.md`; this file helps decide what the screens should look like.
 
-## 1. Choosing a direction
+A direction like "calm and trustworthy" decides nothing: every real choice falls back to a default,
+and the result looks like every other generated interface. What the harness records is a **concept**:
+colors with values, typefaces, a layout idea and one signature, chosen by the user from real options.
+Rules that only forbid things do not produce good screens either. Decide, build, look, improve.
 
-1. **Brownfield — derive, don't impose.** If a brand, design system or token set exists, extract it
-   (colors, type, spacing, radius, elevation, icon set) into the token source, name the closest
-   direction below only as shared vocabulary, and fix inconsistencies. Never propose a rebrand unasked.
-2. **Greenfield — ask at most three questions:** who uses it and how often (daily operator vs.
-   occasional visitor); the dominant surface (dense data, reading, conversion flow, on-the-go mobile);
-   constraints (existing logo or colors, regulated tone, accessibility obligations, target markets).
-3. **Propose one or two directions**, recommended first, each with a one-line rationale tied to the
-   answers and a five-line preview: palette roles, type pair, density, radius, one signature detail.
-4. **Mix only along real surface boundaries** (e.g., Warm Editorial marketing site + Swiss Precision
-   authenticated app), sharing one token source and one brand hue.
-5. **Record before building** (§5): tokens + ADR + `frontend-craft`. No screen is built on defaults.
+## 1. Arriving at a concept
 
-## 2. Curated directions
+1. **Is there a design system or a brand?** Then follow it: put it in `ux.system`, extract its colors,
+   type, spacing, radius and icons into the token source, and skip to §5. Never propose a rebrand
+   unasked. The rest of this section is for products without one.
+2. **Learn the subject — at most three questions:** who uses it and how often (daily operator or
+   occasional visitor); the dominant surface (dense data, reading, a decision, something done standing
+   up with a phone); constraints (logo or colors, regulated tone, accessibility duties, markets).
+   Collect the product's own things too: its objects, places, documents, words. Good concepts come
+   from there — a repair can be the paper tag on the machine, a ledger can be a ledger.
+3. **Load the design skill** if one was approved (`references/skillset.md`), and let it lead.
+4. **Write two concepts that differ in structure**, not two color schemes. For each:
 
-| Direction | Personality | Density | Recommend for |
-| :--- | :--- | :--- | :--- |
-| Warm Editorial | crafted, human, confident | comfortable | hospitality, local services, creative SaaS, publishing, lifestyle commerce |
-| Swiss Precision / Ops | exact, calm, data-first | compact | fintech back-office, ERP, logistics, analytics, admin consoles |
-| Clinical Calm / Trust | reassuring, legible, unhurried | regular | health, insurance, legal, HR, education, users under stress |
-| Tactile Mobile-First | immediate, thumb-friendly | regular, large targets | booking, checkout, ordering, onboarding, field work |
-| Technical Mono / Dev-tool | precise, fast, keyboard-driven | compact | developer tools, observability, security consoles, API portals |
-| Bold Consumer | energetic, opinionated, memorable | comfortable | consumer apps, D2C brands, fitness, entertainment, social |
-| Civic Plain | plain, inclusive, fast anywhere | regular, single column | government, public services, utilities, non-profits, mass-market banking |
+   | Field (`ux.concept`) | What it must say |
+   | :--- | :--- |
+   | `subject` | the product's world: its people, objects and words |
+   | `palette` | 4–6 named colors with hex values, and which one owns large areas |
+   | `type` | typefaces and what each is for; open license, or the licensed brand face |
+   | `layout` | how the main screen is organized on a phone **and** on a desktop |
+   | `signature` | the one element people would remember, tied to the subject |
+   | `rejected` | the default this replaces, and why it did not fit |
 
-Palettes below are expressed as roles, not hex values: choose concrete values with the user, build
-ramps in OKLCH for even lightness steps, and prove contrast with the token test (FE-A11Y-03).
-Font suggestions are open-licensed examples; a licensed brand face always wins.
+5. **Attack both before showing them.** Would this concept fit any other product? Is it one of the
+   defaults of §4? Can text be read on those colors (4.5:1)? Rewrite the weak part.
+6. **Show the user both, recommended first**, with colors as swatches or a quick sketch of the main
+   screen if your agent can draw one. Their choice goes to `ux.concept`, the other to the ADR.
+   Without an answer, use the recommended one and mark it `assumed`.
 
-**Warm Editorial** — Palette: warm stone/ivory surfaces, charcoal or espresso in dark mode (never
-`#000`), warm near-black text, one restrained accent (terracotta, amber, ochre, olive, deep green).
-Type: expressive serif display (Fraunces, Newsreader, Source Serif 4, Literata) + calm sans for UI
-(Source Sans 3, Instrument Sans, Public Sans). Shape: radius 6–10 px, hairline dividers over shadows,
-real photography. Avoid: dense tables in this style; cream backgrounds with low-contrast gray text.
+Example of the difference, for the job list of a repair shop:
 
-**Swiss Precision / Ops** — Palette: cool neutrals (zinc, slate), white or near-white surfaces, 1 px
-borders, one technical accent (cobalt or emerald) used sparingly; status colors carry all meaning.
-Type: neo-grotesque (Inter, IBM Plex Sans, Geist) or the system stack, mono for IDs, `tabular-nums`
-everywhere. Shape: rows 32–40 px, radius 4–6 px, strict grid, sticky table headers, keyboard
-shortcuts, left-aligned everything. Avoid: first-time consumer funnels (reads cold and dense).
+> **Too vague to build:** "Precise and trustworthy. Neutral surfaces, one accent, clear typography."
+>
+> **A concept:** Bench gray `#E9ECE6`, ink `#1B211E`, tag yellow `#F2C230` for the job in hand, steel
+> `#5B6B70` for what waits on somebody else, green `#1F7A4D` only for delivered. Barlow Condensed for job
+> numbers and statuses, Barlow for the rest. Every job is the paper tag that hangs on the machine, with its
+> number large enough to read from across the bench. Phone: one tag, its next action under the thumb.
+> Desktop: tags grouped by who has to act, the open one pinned beside them with parts and messages.
+> Rejected: a row of totals above a table; nobody at a bench reads totals first.
 
-**Clinical Calm / Trust** — Palette: airy light surfaces, soft but generous contrast (aim ≥ 7:1 for
-body text), one sober accent (teal, petrol, navy); warning and danger only for genuine risk.
-Type: highly legible humanist sans (Atkinson Hyperlegible, Source Sans 3, Noto Sans), 16–18 px body,
-no thin or condensed weights. Shape: generous spacing, step-by-step flows, confirmation summaries,
-plain language. Avoid: playful illustration, urgency patterns, red for non-critical states.
+## 2. Directions as vocabulary
 
-**Tactile Mobile-First** — Palette: platform-native neutrals, one vivid brand color for the primary
-action, clear pressed and selected states, full dark-mode parity. Type: platform system fonts
-(SF Pro, Roboto) or a friendly sans (Plus Jakarta Sans, Manrope); large titles; inputs ≥ 16 px.
-Shape: bottom-anchored primary actions, bottom sheets, ≥ 44 pt / 48 dp targets, haptics on commit,
-short steps with visible progress. Avoid: desktop-style tables and hover-only affordances.
+Names to talk with, not styles to apply. A concept usually starts near one of these and leaves it.
 
-**Technical Mono / Dev-tool** — Palette: dark-first with full light parity; graphite surfaces in
-three elevation steps (never pure black); one signal accent (green, amber or electric blue — not a
-purple gradient); syntax-like semantic hues. Type: mono for code, IDs, logs and numbers (JetBrains
-Mono, IBM Plex Mono, Geist Mono) + clean sans for UI. Shape: compact, command palette (⌘K), inline
-key hints, split panes, copy buttons on identifiers. Avoid: non-technical audiences.
+| Direction | Personality | Density | Often fits | Turns generic when |
+| :--- | :--- | :--- | :--- | :--- |
+| Warm Editorial | crafted, human, confident | comfortable | hospitality, local services, publishing | it is cream, a serif and terracotta |
+| Swiss Precision / Ops | exact, calm, data-first | compact | finance back-office, logistics, admin | it is gray cards with one blue button |
+| Clinical Calm / Trust | reassuring, legible, unhurried | regular | health, insurance, legal, HR, education | it is white, teal and empty |
+| Tactile Mobile-First | immediate, thumb-friendly | large targets | booking, checkout, ordering, field work | the desktop is the same column, centered |
+| Technical Mono | precise, fast, keyboard-driven | compact | developer tools, observability, security | it is near-black with one neon accent |
+| Bold Consumer | energetic, opinionated | comfortable | consumer apps, fitness, entertainment | it is a gradient with big rounded cards |
+| Civic Plain | plain, inclusive, fast anywhere | single column | government, utilities, public services | — plain is the point; add a brand accent |
 
-**Bold Consumer** — Palette: one saturated signature color (never the default purple-cyan) against
-strong off-black/off-white neutrals; large color fields on marketing, restraint inside the product.
-Type: characterful display face (Bricolage Grotesque, Syne, Unbounded, or a licensed brand font) +
-neutral sans body; high scale contrast. Shape: pick big radii or none, consistently; one illustration
-or photo style; micro-interactions only at key moments. Avoid: regulated or high-stakes flows — switch
-to Clinical Calm inside them.
+Mix only along real surface boundaries (a marketing site and the signed-in app), with one token source.
+Games take the direction of their art; the table applies to their menus, store and settings.
 
-**Civic Plain** — Palette: near-monochrome, one strong action/link color, very high contrast,
-underlined links. Type: one legible sans (Public Sans or the system stack), base 16–19 px, short
-lines. Shape: single column, one thing per page, progressive disclosure, no decorative imagery, works
-on slow networks and old devices. References: GOV.UK Design System, U.S. Web Design System (USWDS).
-Avoid: products that must project a distinctive brand — add a brand accent instead.
+## 3. Choosing the component kit
 
-### Segment → direction
+Ask always, unless a kit is already installed: `node "$SKILL_DIR/scripts/skillset.mjs" --plan <plan.json>`
+prints the options for the stack, when each fits and what it costs. The kit gives behavior and
+accessibility; the concept gives the look. **Retheme before the first screen** — tokens, type, radius,
+density — because an untouched kit is the most common reason two products look the same. Record the
+choice in `ux.kit`; "own components" is a valid answer when it says why.
 
-| Segment | Recommend | Alternative / mix |
-| :--- | :--- | :--- |
-| Fintech, ERP, logistics, B2B operations | Swiss Precision | Technical Mono for power-user tools |
-| Developer tools, observability, security | Technical Mono | Swiss Precision |
-| Health, insurance, legal, HR | Clinical Calm | Civic Plain for broad public audiences |
-| Government, utilities, non-profit | Civic Plain | Clinical Calm |
-| Hospitality, local services, creative, publishing | Warm Editorial | Tactile Mobile-First for booking flows |
-| Consumer marketplace, D2C, fitness, social | Bold Consumer | Tactile Mobile-First for checkout |
-| Education | Clinical Calm (admins, adult learners) | Bold Consumer (young learners) |
-| Internal tools and back-offices | Swiss Precision | — |
-| Games (menus, store, settings) | Bold Consumer, adapted to the art direction | Technical Mono for internal tooling |
+## 4. What makes a screen look generic
 
-## 3. Anti-slop catalogue
-
-| Slop signal | Do instead |
+| Signal | Do instead |
 | :--- | :--- |
-| Purple→indigo→cyan gradient hero, gradient text | Flat brand surface; a brand gradient only if recorded in the ADR, one subtle hue shift |
+| Purple→indigo→cyan gradient hero, gradient text | A palette taken from the product's world; a gradient only as part of the concept |
+| Cream background, serif titles, terracotta accent; or near-black with one neon accent | The current defaults of generated interfaces. Use them only when the subject asks for them |
 | Neon glow shadows, glassmorphism on content | Elevation tokens: 1 px border or one soft shadow; blur only behind overlays |
 | Hero + "Supercharge your workflow" + three icon cards | Show the product: real screen or interactive preview, a concrete workflow, real proof |
 | Lorem ipsum, "John Doe", "Acme", round fake numbers | Realistic domain fixtures: diverse names, plausible values, long/empty/zero edge cases |
 | Emoji as icons, mixed icon sets, icons in colored circles | One icon set, one size scale, consistent stroke; icons only where they aid scanning |
-| Rainbow badges, status colors as decoration | Neutral category badges; semantic colors only for status, always with text |
+| Rainbow badges, status colors as decoration | One hue, one meaning; danger reserved for risk; status always with text or an icon |
+| Gray everywhere, the brand color only on one button | Let the identity own a surface: a header, a panel, the filled state |
+| States told apart only by a small label | Different fill, shape or position, so open and settled read at a glance |
+| Phone column centered in an empty desktop page | Decide what the extra width is for: the next step, the context, the comparison |
 | Everything is a card; cards inside cards | Group with whitespace, dividers and headings; cards only for repeatable, actionable objects |
 | Everything centered, same size and weight | Left-aligned reading flow; clear title / section / body / label levels |
 | Pure `#000` dark mode with flat `#222` cards | Off-black base, 2–3 elevation steps, accent re-tuned for dark backgrounds |
@@ -114,30 +100,10 @@ Avoid: products that must project a distinctive brand — add a brand accent ins
 | Generic 3D blobs and abstract stock illustrations | Real product imagery, or none; illustration only with a defined style |
 | Default font, no scale, random sizes (13, 15, 17 px) | Token type scale of 5–7 steps, at most two families |
 
-## 4. Composing with installed design skills
+The list describes habits, not forbidden shapes. Each of these is right for some product; it is wrong
+when it is there because nothing was decided.
 
-The harness must work in any agent with no extra skills installed. When good design skills exist,
-compose with them instead of duplicating them.
-
-1. **Discover once, during the interview.** List what the agent can load — each agent's skill, rule
-   and instruction locations (see `references/agent-adapters.md`), plugin skills, and design MCP
-   servers (Figma, Storybook). Read names and descriptions only. Typical matches: `frontend-design`
-   (aesthetic exploration), `modern-web-guidance` (modern HTML/CSS, forms, dialogs, accessibility),
-   company design-system skills, data-visualization skills.
-2. **Precedence:** company design system and brand guidelines → the project's direction ADR and
-   tokens → installed skills' methods → defaults in this file. Harness `FE-*` MUST rules override
-   any skill; a conflict becomes a recorded ADR deviation, never a silent override.
-3. **Reference, never copy.** `frontend-craft` gets a "Load before UI work" list: skill name, when
-   to load it, which question it answers — one line each — plus a fallback ("if unavailable, follow
-   section N of this skill"). Copied content drifts and wastes context.
-4. **Don't require installs.** Suggest an optional skill at most once; record the answer in
-   `docs/PROJECT-BRIEF.md`.
-5. **Design tools.** If design lives in Figma or Penpot, export variables to the token source (DTCG
-   JSON); code tokens stay canonical, and the sync direction is written in the ADR.
-6. **Agent-agnostic.** `harness sync` mirrors `frontend-craft` into each agent's format; external
-   skills are referenced by name so agents without them still get the fallback.
-
-## 5. Recording the direction
+## 5. Recording the decision
 
 **Tokens — one source of truth.** Three tiers: primitive ramps (`stone-50…950`, `cobalt-500`) →
 semantic roles used by code → optional component tokens. Code uses semantic tokens only (FE-UI-02).
@@ -148,7 +114,7 @@ Flutter themes from it. Minimum semantic set:
 :root {
   --color-bg: …; --color-bg-subtle: …; --color-surface: …; --color-surface-raised: …;
   --color-fg: …; --color-fg-muted: …; --color-border: …; --color-ring: …;
-  --color-brand: …; --color-brand-fg: …;                               /* the 10% — one hue */
+  --color-brand: …; --color-brand-fg: …;                               /* the identity: may own surfaces */
   --color-success: …; --color-warning: …; --color-danger: …; --color-info: …;  /* status only */
   --font-display: …; --font-body: …; --font-mono: …;
   --text-xs … --text-3xl; --space-1 … --space-12; --radius-sm; --radius-md; --radius-lg;
@@ -160,18 +126,17 @@ Flutter themes from it. Minimum semantic set:
 Ship the contrast test with the tokens: every foreground/background pair, every theme (FE-A11Y-03).
 
 **ADR `docs/adr/NNNN-visual-direction.md`** — context (users, surfaces, constraints); decision
-(direction per surface); palette (brand hue, neutral temperature, status hues, measured contrast of
+(the concept, per surface); palette (brand hue, neutral temperature, status hues, measured contrast of
 key pairs per theme); type (families, licenses, scale, self-hosted loading); density, radius,
-elevation, icon set; motion policy; installed skills composed with; rejected alternatives and why;
+elevation, icon set; motion policy; adopted skills; the concept that lost and why;
 owner and review triggers (rebrand, new surface, accessibility audit findings).
 
-**The project's `frontend-craft` skill** (`harness/skills/frontend-craft/SKILL.md`, ≤ ~700 tokens;
-details stay in the ADR and token files):
+**The project's `frontend-craft` skill** (`harness/skills/frontend-craft/SKILL.md`) is generated from
+the plan's `ux` fields: adopted skills and when to load each, the concept, where tokens live, the kit,
+how to plan, build and **look at** a screen, and the done checklist. Details stay in the ADR and the
+token files. Edit it when the concept evolves; run `harness sync` afterwards.
 
-1. **Load before UI work** — installed skills with when-to-load lines and fallbacks (§4).
-2. **Direction** — four or five lines summarizing the ADR, with its link.
-3. **Tokens** — where they live, semantic names to use, literals that are banned.
-4. **Kit inventory** — component → import path; "search here before creating anything" (FE-UI-01).
-5. **Anti-slop checklist** — the eight catalogue rows most relevant to the chosen direction.
-6. **Done checklist** — `harness rules-for <file>`; four states (FE-UX-01); labels, keyboard and
-   contrast (FE-A11Y-*); `tabular-nums`; realistic fixtures; `harness verify --fast` green.
+**Seeing the result.** `verify` includes a `look` step for UI projects: it fails while a changed screen
+was not seen. `harness look` takes the pictures with a browser already on the machine. Check during
+setup that one is found (`node harness/bin/harness.mjs look <any local url>`); if none is, tell the user
+the options it prints. A harness that cannot see its screens cannot keep them good.
