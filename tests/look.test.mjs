@@ -5,12 +5,12 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { deflateSync, crc32 as zlibCrc } from "node:zlib";
+import zlib from "node:zlib";
 import { loopbackUrl, findBrowsers } from "../engine/lib/browser.mjs";
 import { imageSize } from "../engine/lib/look.mjs";
 import { tmpDir, write, gitInit, harness, run, scaffold } from "./helpers.mjs";
 
-const crc32 = zlibCrc || ((buf) => {
+const crc32 = zlib.crc32 || ((buf) => { // not in Node.js 18
   let c = ~0;
   for (const b of buf) for (let k = (c = c ^ b, 0); k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1;
   return ~c >>> 0;
@@ -29,7 +29,7 @@ function png(width, height) {
   head.writeUInt32BE(width, 0);
   head.writeUInt32BE(height, 4);
   head[8] = 8;
-  return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", head), chunk("IDAT", deflateSync(Buffer.alloc((width + 1) * height, 200))), chunk("IEND", Buffer.alloc(0))]);
+  return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", head), chunk("IDAT", zlib.deflateSync(Buffer.alloc((width + 1) * height, 200))), chunk("IEND", Buffer.alloc(0))]);
 }
 
 const PLAN = {

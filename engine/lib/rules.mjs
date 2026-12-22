@@ -235,7 +235,9 @@ export function renderRulesFor(paths, matched, config, { budget, full = false, h
     text += `# Rules for ${where}${comps.length ? ` — component: ${comps.join(", ")}` : ""}\n`;
     text += `${matched.length} rules (${LEVELS.map((l) => `${matched.filter((r) => r.level === l).length} ${l}`).join(", ")}), most relevant first. MUST = blocking; SHOULD = deviation needs a stated reason.\n\n`;
   }
-  if (skills.length) text += `## Load these skills first\n${skills.map((s) => `- **${s.name}** (${s.role}) — ${s.loadWhen}`).join("\n")}\n\n`;
+  const load = skills.filter((s) => !s.problem);
+  if (load.length) text += `## Load these skills first\n${load.map((s) => `- **${s.name}** (${s.role}) — ${s.loadWhen}`).join("\n")}\n\n`;
+  for (const s of skills) if (s.problem) text += `**Do not load the skill ${s.name}:** ${s.problem}\n\n`;
   let used = estimateTokens(text);
   const bodies = [];
   const rest = [];

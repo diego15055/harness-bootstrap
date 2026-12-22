@@ -18,7 +18,8 @@ projects is `engine/VERSION`; `scaffold --upgrade` reads this file to tell users
 - **`harness look`: screens are seen before the work is done.** Screenshots of the local app at a phone and
   a desktop size with a browser already on the machine, and a `look` step in `verify` for new projects
   with a UI. Existing projects turn it on by adding `"look"` to `verify.steps`.
-- Command policy rule `skill-install` (ask): installing or updating agent skills or plugins.
+- Command policy rules `skill-install` and `skill-adopt` (ask): installing, updating or adopting agent
+  skills or plugins.
 - Rule FE-UX-07: look at the rendered screen before calling it done.
 
 ### Changed

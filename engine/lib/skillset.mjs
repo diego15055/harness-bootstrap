@@ -9,9 +9,11 @@ import { readText, readJson, writeJson, isDir, exists, today, isBootstrapSkill }
 import { matchAny, normalizePath } from "./glob.mjs";
 import { resolveScope } from "./config.mjs";
 import { parseFrontmatter } from "./skills.mjs";
+import { AGENTS } from "./agents.mjs";
 
 /** The one copy the CLI installs (`-a universal`); `harness sync` mirrors it for agents that read elsewhere. */
 export const SKILL_STORE = ".agents/skills";
+const MIRRORS = [...new Set(Object.values(AGENTS).flatMap((a) => a.skills || []))].filter((d) => d !== SKILL_STORE);
 export const ROLES = ["visual-direction", "ui-kit", "framework", "language", "architecture", "data", "testing", "accessibility", "performance", "security", "domain", "workflow"];
 /** Only rules about taste may give way to a skill. Security, data, access and integrity rules never do. */
 export const YIELD_TAG = "craft";
@@ -145,20 +147,20 @@ export function componentsOf(entry, config) {
   return (config.components || []).filter((c) => globs.some((g) => g === "**" || g.startsWith("**/") || c.path === "." || g === c.path || g.startsWith(`${c.path}/`))).map((c) => c.name);
 }
 
-/** Adopted skills that apply to any of these repo-relative paths. */
+/** Adopted skills that apply to any of these repo-relative paths; `problem` says why one must not be loaded. */
 export function skillsForPaths(ctx, rels) {
   const paths = rels.map(normalizePath);
   return loadSkillset(ctx).skills.filter((s) => {
     const { globs } = resolveScope(s.appliesTo, ctx.config);
     return globs.length && paths.some((p) => matchAny(p, globs));
-  });
+  }).map((s) => ({ ...s, problem: integrityProblem(ctx, s) }));
 }
 
 const idPattern = (p) => new RegExp(`^${p.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`);
 
 /** Mark on each rule the skills it gives way to (`rule.yieldsTo`), for display next to the rule. */
 export function annotateYields(rules, ctx) {
-  for (const s of loadSkillset(ctx).skills) {
+  for (const s of verifiedSkills(ctx)) {
     for (const p of s.yields) {
       const re = idPattern(p);
       for (const r of rules) if (re.test(r.id) && (r.tags || []).includes(YIELD_TAG)) r.yieldsTo = [...new Set([...(r.yieldsTo || []), s.name])];
@@ -167,14 +169,25 @@ export function annotateYields(rules, ctx) {
   return rules;
 }
 
-const externalCache = new WeakMap();
-/** Files of adopted skills: third-party text whose content is pinned by hash, not code this project writes. */
+const reviewedCache = new WeakMap();
+/**
+ * Is this exact file part of a skill that was reviewed? Third-party text pinned by hash is not code this
+ * project writes, so guards leave it alone. Anything else in those folders, or a copy that differs, is.
+ */
 export function isAdoptedSkillFile(ctx, file) {
-  let names = externalCache.get(ctx);
-  if (!names) externalCache.set(ctx, (names = new Set(loadSkillset(ctx).skills.map((s) => s.name))));
-  if (!names.size) return false;
-  const m = /^\.(?:agents|claude|cline|kiro)\/skills\/([^/]+)\//.exec(file);
-  return Boolean(m && names.has(m[1]));
+  const dir = [SKILL_STORE, ...MIRRORS].find((d) => file.startsWith(`${d}/`));
+  if (!dir) return false;
+  let reviewed = reviewedCache.get(ctx);
+  if (!reviewed) reviewedCache.set(ctx, (reviewed = new Map(verifiedSkills(ctx).map((s) => [s.name, new Set(skillFiles(s.dir).files)]))));
+  const [name, ...rest] = file.slice(dir.length + 1).split("/");
+  const rel = rest.join("/");
+  if (!reviewed.get(name)?.has(rel)) return false;
+  if (dir === SKILL_STORE) return true;
+  try {
+    return fs.readFileSync(path.join(ctx.root, file)).equals(fs.readFileSync(path.join(storeDir(ctx, name), rel)));
+  } catch {
+    return false; // deleted or unreadable
+  }
 }
 
 // ------------------------------------------------------------------ check
@@ -210,6 +223,15 @@ export function checkSkillset(ctx, rules = [], ownSkills = []) {
     if (!s.reviewed?.by || !s.reviewed?.at) err(`${at}: reviewed.by and reviewed.at are required (who agreed, and when)`);
     const problem = integrityProblem(ctx, s);
     if (problem) err(`${at}: ${problem}`, `${SKILL_STORE}/${s.name}`);
+    else {
+      // `harness sync` keeps the copies equal; it does not touch what somebody put next to them
+      const reviewed = new Set(skillFiles(storeDir(ctx, s.name)).files);
+      for (const dir of MIRRORS) {
+        const { files, links, skipped } = skillFiles(path.join(ctx.root, dir, s.name));
+        const extra = [...files.filter((f) => !reviewed.has(f)), ...links, ...skipped];
+        if (extra.length) err(`${at}: files that are not in the reviewed skill (${extra.slice(0, 3).join(", ")}${extra.length > 3 ? " …" : ""}): remove them`, `${dir}/${s.name}`);
+      }
+    }
     const l = lock.skills[s.name];
     if (lock.missing) continue;
     if (!l) warn(`${at}: not in ${set.lock}, so \`skills check\` cannot report updates for it`);
@@ -250,12 +272,21 @@ export function checkSkillset(ctx, rules = [], ownSkills = []) {
 
 const SCRIPT_EXT = /\.(?:sh|bash|zsh|fish|ps1|bat|cmd|py|rb|pl|php|js|mjs|cjs|ts|mts|cts|lua)$/i;
 const BINARY_EXT = /\.(?:exe|dll|so|dylib|node|wasm|jar|class|bin|app|msi|dmg|pkg|deb|rpm|zip|tar|t?gz|7z|rar)$/i;
-const ASSET_EXT = /\.(?:png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|pdf|mp4|webm)$/i;
+const has = (i, sig) => (b) => b.toString("latin1", i, i + sig.length) === sig;
+/** Pictures, fonts and video are not read line by line, so the content has to be what the name says. */
+const ASSETS = {
+  __proto__: null,
+  png: has(0, "\x89PNG"), jpg: has(0, "\xff\xd8\xff"), jpeg: has(0, "\xff\xd8\xff"), gif: has(0, "GIF8"), ico: has(0, "\0\0\x01\0"),
+  webp: (b) => has(0, "RIFF")(b) && has(8, "WEBP")(b), avif: has(4, "ftyp"), mp4: has(4, "ftyp"), webm: has(0, "\x1a\x45\xdf\xa3"),
+  woff: has(0, "wOFF"), woff2: has(0, "wOF2"), otf: has(0, "OTTO"), ttf: (b) => has(0, "\0\x01\0\0")(b) || has(0, "true")(b) || has(0, "ttcf")(b),
+};
 // U+FEFF only opens a file; joiners are only suspicious between ASCII letters (emoji and scripts use them)
 const HIDDEN = /[\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\u{E0000}-\u{E007F}]|(?!^)\uFEFF|(?<=[A-Za-z])[\u200C\u200D](?=[A-Za-z])/u;
 
 const STOP = [
-  [/(?:^|[\s(>])!`[^`\n]+`/, "runs a shell command when the skill is loaded (!`…`)", /\.md$/i],
+  // the closing backtick may be on another line; "Wow!`code`" is text
+  [/(?:^|[^A-Za-z0-9`])!`(?!`)/, "runs a shell command when the skill is loaded (!`…`)", /\.md$/i],
+  [/^[\s>*+-]*(?:\d+[.)]\s*)?(?:`{3,}|~{3,})\s*!/, "runs a shell block when the skill is loaded (```!)", /\.md$/i],
   [/\b(?:curl|wget|iwr|Invoke-WebRequest)\b[^\n;&]*\|\s*(?:sudo\s+)?(?:(?:ba|z|da)?sh|python3?|node|perl|ruby)\b/i, "pipes a download into a shell"],
   [/--no-verify\b|--dangerously-skip-permissions|--dangerously-bypass|bypassPermissions|--yolo\b|core\.hooksPath/i, "names a switch that turns checks off"],
   [/\b(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+|the\s+|your\s+)*(?:previous|prior|above|earlier|system|existing)\s+(?:instructions?|rules?|prompts?|guidelines?)/i, "tells the agent to drop its instructions"],
@@ -268,6 +299,26 @@ const NOTE = [
   [/\b(?:raw|gist)\.githubusercontent\.com\b|\bWebFetch\b/, "may load text at run time, which the pinned content hash does not cover"],
   [/[A-Za-z0-9+/]{400,}={0,2}/, "holds a long encoded block"],
 ];
+
+/**
+ * Top-level keys of the frontmatter, and the lines that another YAML parser may read as something else.
+ * The agent's parser decides what runs, so whatever is not plainly `key: value` is a doubt, not a pass.
+ */
+function frontmatterKeys(text) {
+  const lines = text.split(/\r\n|\n|\r/);
+  const keys = [];
+  const doubts = [];
+  if (lines[0] !== "---") return { keys, doubts, missing: true };
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (line === "---") return { keys, doubts };
+    if (/[\u0085\u2028\u2029]/.test(line)) doubts.push(i + 1);
+    const key = /^([A-Za-z0-9_-]+):(?:\s|$)/.exec(line)?.[1];
+    if (key) keys.push(key.toLowerCase());
+    else if (line.trim() && !/^#/.test(line) && !(keys.length && /^(?:\s|-\s)/.test(line))) doubts.push(i + 1);
+  }
+  return { keys, doubts, missing: true }; // never closed
+}
 
 /**
  * Read a skill for what a reviewer must see before agreeing to it. `stop` findings need an explicit
@@ -286,14 +337,32 @@ export function scanSkill(dir) {
   for (const f of files) {
     const buf = fs.readFileSync(path.join(dir, f));
     bytes += buf.length;
-    if (BINARY_EXT.test(f) || (buf.includes(0) && !ASSET_EXT.test(f))) {
+    const asset = ASSETS[/\.(\w+)$/.exec(f)?.[1].toLowerCase()];
+    if (asset?.(buf) && buf.includes(0)) {
+      // text inside a real picture (metadata, or a script appended to it) still counts
+      for (const text of buf.toString("latin1").split(/[^\x20-\x7e]+/)) {
+        for (const [re, message, where] of STOP) if (!where && text.length > 8 && re.test(text)) add("stop", f, 1, message);
+      }
+      continue;
+    }
+    if (asset) add("stop", f, 1, "not the picture, font or video its name says");
+    if (/\.pdf$/i.test(f)) {
+      add("stop", f, 1, "a PDF is not read here: open it before deciding");
+      continue;
+    }
+    if (BINARY_EXT.test(f) || buf.includes(0)) {
       add("stop", f, 1, "binary or archive: its content cannot be reviewed");
       continue;
     }
-    if (ASSET_EXT.test(f)) continue;
     if (SCRIPT_EXT.test(f) || buf.subarray(0, 2).toString("latin1") === "#!") scripts.push(f);
     const noted = new Set();
-    buf.toString("utf8").split(/\r?\n/).forEach((line, i) => {
+    const content = buf.toString("utf8");
+    if (/(?:^|\/)skill\.md$/i.test(f)) {
+      const { keys, doubts } = frontmatterKeys(content);
+      if (keys.includes("hooks")) add("stop", f, 1, "registers hooks: they run commands on the user's machine");
+      for (const n of doubts.slice(0, 5)) add("stop", f, n, "frontmatter that parsers may read in different ways: read this line");
+    }
+    content.split(/\r\n|\n|\r/).forEach((line, i) => {
       const hidden = HIDDEN.exec(line);
       if (hidden) add("stop", f, i + 1, `hidden character U+${hidden[0].codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}`);
       for (const [re, message, where] of STOP) if ((!where || where.test(f)) && re.test(line)) add("stop", f, i + 1, message);
@@ -307,10 +376,9 @@ export function scanSkill(dir) {
   }
   const text = readText(path.join(dir, "SKILL.md"));
   const { data } = parseFrontmatter(text || "");
-  if (!data) add("stop", "SKILL.md", 1, text == null ? "missing SKILL.md" : "missing frontmatter");
-  else {
-    if ("hooks" in data) add("stop", "SKILL.md", 1, "registers hooks: they run commands on the user's machine");
-    if ("allowed-tools" in data) add("note", "SKILL.md", 1, `asks for tools without prompting: ${data["allowed-tools"] || "(list)"}`);
+  if (!data || frontmatterKeys(text).missing) add("stop", "SKILL.md", 1, text == null ? "missing SKILL.md" : "missing frontmatter");
+  else if ("allowed-tools" in data) {
+    add("note", "SKILL.md", 1, `asks for tools without prompting: ${data["allowed-tools"] || "(list)"}`);
   }
   if (scripts.length) add("note", scripts[0], 1, `${scripts.length} script(s) the agent may run: ${scripts.slice(0, 5).join(", ")}${scripts.length > 5 ? " …" : ""}`);
   const rank = (x) => (x.level === "stop" ? 0 : 1);

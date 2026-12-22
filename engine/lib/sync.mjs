@@ -8,7 +8,7 @@ import { resolveScope } from "./config.mjs";
 import { renderRule, LEVELS } from "./rules.mjs";
 import { loadSkills, listTree } from "./skills.mjs";
 import { loadPolicy } from "./policy.mjs";
-import { SKILL_STORE, loadSkillset, verifiedSkills, skillFiles, annotateYields, componentsOf } from "./skillset.mjs";
+import { SKILL_STORE, verifiedSkills, skillFiles, annotateYields, componentsOf } from "./skillset.mjs";
 
 export const BEGIN = "<!-- harness:begin";
 export const END = "<!-- harness:end -->";
@@ -74,7 +74,7 @@ export function renderEntryBlock(ctx, rules, skills) {
     if (workflow.length) lines.push(`- Agent workflow — summarized in the session loop and hard limits: ${compressIds(workflow.map((r) => r.id))}`);
     lines.push("");
   }
-  const adopted = loadSkillset(ctx).skills;
+  const adopted = verifiedSkills(ctx);
   if (adopted.length) {
     lines.push("## Adopted skills — load the matching one before the work, not after");
     for (const s of adopted) lines.push(`- **${s.name}** (${s.role}${componentsOf(s, config).length ? ` · ${componentsOf(s, config).join(", ")}` : ""}) — ${s.loadWhen}`);

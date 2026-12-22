@@ -125,8 +125,10 @@ const SKILL_INSTALL = `^(?:${[
   "\\S*\\bgh\\s+skills?\\s(?:[^;&|]*\\s)?(?:add|install|update|upgrade)(?=\\s|$)",
   "\\S*\\bapm\\s(?:[^;&|]*\\s)?(?:add|i|install|update|upgrade)(?=\\s|$)",
   "\\S*\\bclaude\\s+plugins?\\s+(?:i|install|update|marketplace\\s+(?:add|update))(?=\\s|$)",
-  "[^;&|]*\\bharness(?:\\.mjs)?[\"']?\\s+[\"']?skills[\"']?\\s(?!\\s*(?:list|scan|decline)\\s)(?:[^;&|]*\\s)?[\"']?adopt[\"']?(?=\\s|$)",
 ].join("|")})`;
+// any runtime can start the engine (node, bun, deno, tsx…), so only commands that print or search are left out
+const SKILL_ADOPT = "\\bharness(?:\\.mjs)?[\"']?\\s+[\"']?skills[\"']?\\s(?!\\s*(?:list|scan|decline)\\s)(?:[^;&|]*\\s)?[\"']?adopt[\"']?(?=\\s|$)";
+const SKILL_REASON = "Third-party skills are instructions the agent obeys, and may carry scripts. Tell the user the source, the commit and what it does; adopt it only after they agree (skill harness-evolve).";
 
 export function defaultCommandPolicy(tier = "commercial") {
   const deny = [
@@ -150,7 +152,8 @@ export function defaultCommandPolicy(tier = "commercial") {
     { id: "publish", pattern: "\\b(?:npm|pnpm|yarn|bun)\\s+publish\\b|\\bcargo\\s+publish\\b|\\btwine\\s+upload\\b|\\bgem\\s+push\\b|\\bdocker\\s+push\\b|\\bgh\\s+release\\s+create\\b|\\bpoetry\\s+publish\\b", reason: "Publishing an artifact." },
     { id: "k8s-mutate", command: "kubectl", pattern: "\\bkubectl\\s+(?:apply|delete|create|edit|patch|replace|scale|rollout|drain|cordon|taint|exec)\\b", reason: "Mutating a cluster." },
     { id: "iac-apply", command: "terraform|tofu|terragrunt|pulumi|cdk|serverless|sam", pattern: "\\b(?:terraform|tofu|terragrunt)\\s+(?:apply|import|state\\s+(?:rm|mv|push))\\b|\\bpulumi\\s+up\\b|\\bcdk\\s+deploy\\b|\\bserverless\\s+deploy\\b|\\bsam\\s+deploy\\b", reason: "Applying infrastructure changes." },
-    { id: "skill-install", command: `${SKILL_CLI}|gh|apm|claude|node|harness(?:\\.mjs)?`, pattern: SKILL_INSTALL, reason: "Third-party skills are instructions the agent obeys, and may carry scripts. Tell the user the source, the commit and what it does; adopt it only after they agree (skill harness-evolve)." },
+    { id: "skill-install", command: `${SKILL_CLI}|gh|apm|claude`, pattern: SKILL_INSTALL, reason: SKILL_REASON },
+    { id: "skill-adopt", command: "(?!(?:echo|printf|[efz]?grep|rg|ag|ack|git|gh)$).+", pattern: SKILL_ADOPT, reason: SKILL_REASON },
     { id: "sudo", pattern: "(?:^|[;&|]\\s*)sudo\\b", reason: "Privilege escalation." },
     { id: "env-dump", pattern: "(?:^|[;&|]\\s*)(?:printenv|env|set|export\\s+-p)\\s*(?:$|[;&|])", reason: "Dumping the environment can expose secrets into the transcript." },
   ];
