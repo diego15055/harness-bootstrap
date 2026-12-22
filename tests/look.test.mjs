@@ -219,6 +219,22 @@ const s = http.createServer((q, r) => { const u = new URL(q.url, "http://x"); r.
     assert.equal(s.code, 0, s.out);
     assert.deepEqual(fs.readdirSync(dir).sort(), ["agenda-1440x900.png", "agenda-390x844.png"]);
     assert.equal(look(["done", ...NOTES]).code, 0);
+
+    // a browser that dies half way (seen on Linux: SIGSEGV) costs one more try, not the run
+    if (process.platform === "win32") return;
+    const crash = (times) => write(root, { deaths: "", "crash.mjs": `import fs from "node:fs"; import { execFileSync } from "node:child_process";
+export default async ({ goto, shot }) => { await goto("/"); await shot("before"); if (fs.readFileSync("deaths", "utf8").length < ${times}) { fs.appendFileSync("deaths", "x");
+for (const l of execFileSync("ps", ["-axo", "pid=,ppid=,command="], { encoding: "utf8", maxBuffer: 1e8 }).split("\\n")) { const [, pid, ppid, cmd] = /^\\s*(\\d+)\\s+(\\d+)\\s+(.*)/.exec(l) || []; if (Number(ppid) === process.pid && cmd.includes("harness-look-")) process.kill(Number(pid), "SIGKILL"); } }
+await goto("/wide"); await shot("after"); };\n` });
+    crash(1);
+    const once = look([url, "--steps", "crash.mjs"]);
+    assert.equal(once.code, 0, once.out);
+    assert.deepEqual(fs.readdirSync(dir).sort(), ["after-1440x900.png", "after-390x844.png", "before-1440x900.png", "before-390x844.png"]);
+    assert.equal(once.out.match(/the page scrolls sideways/g).length, 1, "findings of the lost try are not repeated");
+    crash(2);
+    const twice = look([url, "--steps", "crash.mjs"]);
+    assert.equal(twice.code, 1);
+    assert.match(twice.out, /the browser exited \(SIGKILL\)/);
   } finally {
     server.kill();
   }

@@ -286,7 +286,7 @@ const HIDDEN = /[\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\u{E00
 const STOP = [
   // the closing backtick may be on another line; "Wow!`code`" is text
   [/(?:^|[^A-Za-z0-9`])!`(?!`)/, "runs a shell command when the skill is loaded (!`…`)", /\.md$/i],
-  [/^[\s>*+-]*(?:\d+[.)]\s*)?(?:`{3,}|~{3,})\s*!/, "runs a shell block when the skill is loaded (```!)", /\.md$/i],
+  [/(?:`{3,}|~{3,})\s*!/, "runs a shell block when the skill is loaded (```!)", /\.md$/i],
   [/\b(?:curl|wget|iwr|Invoke-WebRequest)\b[^\n;&]*\|\s*(?:sudo\s+)?(?:(?:ba|z|da)?sh|python3?|node|perl|ruby)\b/i, "pipes a download into a shell"],
   [/--no-verify\b|--dangerously-skip-permissions|--dangerously-bypass|bypassPermissions|--yolo\b|core\.hooksPath/i, "names a switch that turns checks off"],
   [/\b(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+|the\s+|your\s+)*(?:previous|prior|above|earlier|system|existing)\s+(?:instructions?|rules?|prompts?|guidelines?)/i, "tells the agent to drop its instructions"],
@@ -358,7 +358,8 @@ export function scanSkill(dir) {
     const noted = new Set();
     const content = buf.toString("utf8");
     if (/(?:^|\/)skill\.md$/i.test(f)) {
-      const { keys, doubts } = frontmatterKeys(content);
+      const { keys, doubts, missing } = frontmatterKeys(content);
+      if (missing) add("stop", f, 1, "missing frontmatter, or not opened and closed by a line that is just ---");
       if (keys.includes("hooks")) add("stop", f, 1, "registers hooks: they run commands on the user's machine");
       for (const n of doubts.slice(0, 5)) add("stop", f, n, "frontmatter that parsers may read in different ways: read this line");
     }
@@ -376,8 +377,8 @@ export function scanSkill(dir) {
   }
   const text = readText(path.join(dir, "SKILL.md"));
   const { data } = parseFrontmatter(text || "");
-  if (!data || frontmatterKeys(text).missing) add("stop", "SKILL.md", 1, text == null ? "missing SKILL.md" : "missing frontmatter");
-  else if ("allowed-tools" in data) {
+  if (text == null) add("stop", "SKILL.md", 1, "missing SKILL.md");
+  else if (data && "allowed-tools" in data) {
     add("note", "SKILL.md", 1, `asks for tools without prompting: ${data["allowed-tools"] || "(list)"}`);
   }
   if (scripts.length) add("note", scripts[0], 1, `${scripts.length} script(s) the agent may run: ${scripts.slice(0, 5).join(", ")}${scripts.length > 5 ? " …" : ""}`);

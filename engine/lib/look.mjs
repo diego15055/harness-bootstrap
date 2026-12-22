@@ -121,7 +121,8 @@ export async function capture(ctx, { url, routes = [], steps, viewports = VIEWPO
   const shots = [];
   const findings = [];
   let browser;
-  for (const vp of viewports) {
+  const captureAt = async (vp) => {
+    const got = { images: new Map(), shots: [], findings: [] };
     browser = await openBrowser({ like: browser });
     try {
       const page = await openPage(browser, base.href, vp);
@@ -130,21 +131,35 @@ export async function capture(ctx, { url, routes = [], steps, viewports = VIEWPO
         const s = await page.shot(opts);
         const label = slug(name ?? s.path);
         let file = `${label}-${size}.png`;
-        for (let i = 2; images.has(file); i++) file = `${label}-${i}-${size}.png`;
-        images.set(file, s.png);
-        shots.push({ file: relOf(ctx, path.join(dir, file)), sha: digest(s.png), screen: name ?? s.path, width: vp.width, height: vp.height, ...(s.cut ? { cut: true } : {}) });
-        if (s.overflow) findings.push({ kind: "overflow", where: `${label} at ${size}`, text: `the page scrolls sideways by ${s.overflow}px${s.widest ? ` (first past the edge: ${s.widest})` : ""}` });
-        if (s.blank) findings.push({ kind: "blank", where: `${label} at ${size}`, text: "nothing is drawn" });
+        for (let i = 2; images.has(file) || got.images.has(file); i++) file = `${label}-${i}-${size}.png`;
+        got.images.set(file, s.png);
+        got.shots.push({ file: relOf(ctx, path.join(dir, file)), sha: digest(s.png), screen: name ?? s.path, width: vp.width, height: vp.height, ...(s.cut ? { cut: true } : {}) });
+        if (s.overflow) got.findings.push({ kind: "overflow", where: `${label} at ${size}`, text: `the page scrolls sideways by ${s.overflow}px${s.widest ? ` (first past the edge: ${s.widest})` : ""}` });
+        if (s.blank) got.findings.push({ kind: "blank", where: `${label} at ${size}`, text: "nothing is drawn" });
       };
       if (script) await script({ ...page, shot });
       for (const r of routes.length || script ? routes : [base.pathname + base.search]) {
         await page.goto(r);
         await shot(r);
       }
-      for (const i of page.issues) findings.push({ kind: i.kind, where: size, text: i.text });
+      for (const i of page.issues) got.findings.push({ kind: i.kind, where: size, text: i.text });
+      return got;
+    } catch (e) {
+      e.browserDied = browser.died();
+      throw e;
     } finally {
       await browser.close();
     }
+  };
+  for (const vp of viewports) {
+    // browsers do crash, mostly on small CI machines: start this size again, once
+    const got = await captureAt(vp).catch((e) => {
+      if (!e.browserDied) throw e;
+      return captureAt(vp);
+    });
+    for (const [file, png] of got.images) images.set(file, png);
+    shots.push(...got.shots);
+    findings.push(...got.findings);
   }
   if (!shots.length) throw new Error("no screen was captured: the steps file never called shot()");
   // only now: a run that failed half way must not take the previous pictures with it

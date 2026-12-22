@@ -146,7 +146,7 @@ function launch(file, { flags, timeoutMs }) {
       /* the system clears its temp directory */
     }
   };
-  return { file, flags, send, close, on: (l) => (listeners.add(l), () => listeners.delete(l)) };
+  return { file, flags, send, close, died: () => Boolean(closed), on: (l) => (listeners.add(l), () => listeners.delete(l)) };
 }
 
 // Some containers forbid the browser's own sandbox, and the sandboxes of coding agents also forbid its
