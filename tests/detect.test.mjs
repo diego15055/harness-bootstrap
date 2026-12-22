@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { tmpDir, write, run, node, gitInit, detectCli, ROOT } from "./helpers.mjs";
+import { tmpDir, write, run, node, gitInit, detectCli, scaffold, ROOT } from "./helpers.mjs";
 
 test("detect suggests layers that describe the folders as they are", { timeout: 60_000 }, () => {
   const root = tmpDir("hb-layers-");
@@ -24,6 +24,7 @@ test("detect suggests layers that describe the folders as they are", { timeout: 
   const draft = detectCli(["--root", root, "--format", "plan"]);
   assert.equal(draft.code, 0, draft.out);
   const plan = JSON.parse(draft.stdout);
+  assert.equal(plan.mode, "brownfield");
   const byName = Object.fromEntries(plan.components.map((c) => [c.name, c]));
   assert.deepEqual(byName.web.layers, [
     { name: "features", path: "src/features", mayImport: ["kit", "tokens"] },
@@ -35,6 +36,19 @@ test("detect suggests layers that describe the folders as they are", { timeout: 
     { name: "infrastructure", path: "src/repository", mayImport: ["domain"] },
     { name: "domain", path: "src/domain", mayImport: [] },
   ]);
+});
+
+test("the plan drafted for an empty folder is greenfield, and scaffold accepts it", { timeout: 60_000 }, () => {
+  const root = tmpDir("hb-empty-");
+  gitInit(root);
+  const file = path.join(tmpDir("hb-plan-"), "plan.json");
+
+  const draft = detectCli(["--root", root, "--format", "plan", "--out", file]);
+  assert.equal(draft.code, 0, draft.out);
+  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).mode, "greenfield");
+  const built = scaffold(["--plan", file, "--root", root]);
+  assert.equal(built.code, 0, built.out);
+  assert.ok(fs.existsSync(path.join(root, "harness", "config.json")));
 });
 
 test("detect ignores a copy of this skill inside the project, but not other skills", { timeout: 60_000 }, () => {

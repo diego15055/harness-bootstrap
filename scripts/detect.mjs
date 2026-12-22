@@ -1026,7 +1026,7 @@ export function planDraft(inv) {
   answers.push({ id: "business_invariants", question: "Business invariants agents must never break", answer: "TODO — ask the user (references/interview.md block 0)", origin: "assumed" });
   return {
     $schema: "../schemas/plan.schema.json",
-    mode: "brownfield",
+    mode: inv.greenfield ? "greenfield" : "brownfield",
     project: { name, summary: "", tier: "commercial", languages: { code: "en", docs: "en", conversation: "en" } },
     components: (inv.components || []).map((c) => ({
       name: c.name,

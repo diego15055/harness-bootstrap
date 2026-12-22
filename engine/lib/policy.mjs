@@ -116,7 +116,8 @@ export function defaultCommandPolicy(tier = "commercial") {
   if (tier !== "mvp") {
     ask.push({
       id: "dependency-add",
-      pattern: "\\b(?:npm\\s+(?:i|install|add)\\s+(?!-)[^\\s;&|]|pnpm\\s+(?:add|install\\s+(?!-)[^\\s;&|])|yarn\\s+add\\b|bun\\s+(?:add|install\\s+(?!-)[^\\s;&|])|pip3?\\s+install\\s+(?!-r\\b|-e\\b|--requirement|\\.)\\S|uv\\s+(?:add|pip\\s+install)\\b|poetry\\s+add\\b|cargo\\s+(?:add|install)\\b|go\\s+(?:get|install)\\s|gem\\s+install\\b|composer\\s+require\\b|dotnet\\s+add\\s+\\S+\\s+package\\b|dotnet\\s+add\\s+package\\b)",
+      // `(?!\d*[<>])`: a redirect (`2>&1`, `>log`) is not a package name (`&>` is out already)
+      pattern: "\\b(?:npm\\s+(?:i|install|add)\\s+(?!-|\\d*[<>])[^\\s;&|]|pnpm\\s+(?:add|install\\s+(?!-|\\d*[<>])[^\\s;&|])|yarn\\s+add\\b|bun\\s+(?:add|install\\s+(?!-|\\d*[<>])[^\\s;&|])|pip3?\\s+install\\s+(?!-r\\b|-e\\b|--requirement|\\.|\\d*[<>])[^\\s;&|]|uv\\s+(?:add|pip\\s+install)\\b|poetry\\s+add\\b|cargo\\s+(?:add|install)\\b|go\\s+(?:get|install)\\s+(?!\\d*[<>])[^\\s;&|]|gem\\s+install\\b|composer\\s+require\\b|dotnet\\s+add\\s+\\S+\\s+package\\b|dotnet\\s+add\\s+package\\b)",
       reason: "New dependency: verify the package name exists, is maintained and is not typo-squatted before adding it.",
     });
   }
@@ -139,6 +140,9 @@ const SHIPPED_PATTERNS = {
     "\\bgit\\s+push\\b[^;&|]*(?:\\s--force(?![\\w-])|\\s-[a-zA-Z]*f[a-zA-Z]*(?=\\s|$)|\\s--mirror\\b|\\s\\+[\\w/.:*-]+)",
   ],
   "chmod-world": ["\\bchmod\\s+(?:-R\\s+)?(?:0?777|a\\+rwx|o\\+w)\\b"],
+  "dependency-add": [
+    "\\b(?:npm\\s+(?:i|install|add)\\s+(?!-)[^\\s;&|]|pnpm\\s+(?:add|install\\s+(?!-)[^\\s;&|])|yarn\\s+add\\b|bun\\s+(?:add|install\\s+(?!-)[^\\s;&|])|pip3?\\s+install\\s+(?!-r\\b|-e\\b|--requirement|\\.)\\S|uv\\s+(?:add|pip\\s+install)\\b|poetry\\s+add\\b|cargo\\s+(?:add|install)\\b|go\\s+(?:get|install)\\s|gem\\s+install\\b|composer\\s+require\\b|dotnet\\s+add\\s+\\S+\\s+package\\b|dotnet\\s+add\\s+package\\b)",
+  ],
 };
 
 /**
@@ -975,15 +979,16 @@ function treeFilesRaw(st, dir, mode, filter) {
     const rel = normalizePath(path.relative(dir, f));
     const base = path.basename(f);
     const segs = rel.split("/").slice(0, -1);
-    if (filter.include?.length && !filter.include.some((g) => matchGlob(base, g))) return false;
-    if (filter.exclude?.some((g) => matchGlob(base, g))) return false;
-    if (filter.excludeDir?.some((g) => segs.some((d) => matchGlob(d, g)))) return false;
+    // a class that cannot be read widens an include and drops an exclusion
+    if (filter.include?.length && !filter.include.some((g) => matchGlob(base, g, "any"))) return false;
+    if (filter.exclude?.some((g) => matchGlob(base, g, "none"))) return false;
+    if (filter.excludeDir?.some((g) => segs.some((d) => matchGlob(d, g, "none")))) return false;
     if (filter.rgGlobs?.length) {
-      const m = (g) => (g.includes("/") ? matchGlob(rel, g.replace(/^\//, "")) || matchGlob(rel, `**/${g}`) : matchGlob(base, g));
+      const m = (unreadable) => (g) => (g.includes("/") ? matchGlob(rel, g.replace(/^\//, ""), unreadable) || matchGlob(rel, `**/${g}`, unreadable) : matchGlob(base, g, unreadable));
       const inc = filter.rgGlobs.filter((g) => !g.startsWith("!"));
       const exc = filter.rgGlobs.filter((g) => g.startsWith("!")).map((g) => g.slice(1));
-      if (inc.length && !inc.some(m)) return false;
-      if (exc.some(m)) return false;
+      if (inc.length && !inc.some(m("any"))) return false;
+      if (exc.some(m("none"))) return false;
     }
     return true;
   });
@@ -1030,7 +1035,7 @@ function judgeUncertain(st, absPat, op, ref, tok) {
   const tail = absPat.slice(absPat.lastIndexOf("/") + 1);
   const created = op === "write" && tail && !isPattern(tail) ? [...dirs, root].map((d) => path.join(d, tail)) : [];
   const names = (ref.names || tok.names || []).filter(Boolean);
-  const nameOk = (f) => names.every((n) => matchGlob(n.ci ? path.basename(f).toLowerCase() : path.basename(f), n.ci ? n.glob.toLowerCase() : n.glob));
+  const nameOk = (f) => names.every((n) => matchGlob(n.ci ? path.basename(f).toLowerCase() : path.basename(f), n.ci ? n.glob.toLowerCase() : n.glob, "any"));
   let worst = worstIn(st, [...entries, ...extra, ...created], op, (f) => re.test(f) && nameOk(f));
   if (!worst && entries.truncated) worst = { res: { decision: "ask", reason: `more than ${WALK_LIMIT} files could match and not all were checked.` }, path: under(prefix, root) ? prefix : root };
   if (!worst && prefix !== "/" && !under(prefix, root) && !under(root, prefix)) {
@@ -1170,7 +1175,11 @@ function judgeMention(st, mention, lang, label = `${lang} code names ${mention}`
     // perl, awk and the other Git for Windows programs resolve names the way Git Bash does
     const found = shellReadings(st, word, base).map((w) => {
       const abs = toAbs(w, base);
-      return hasGlob(abs) ? shellGlob(abs, { dot: true }) : [abs];
+      if (!hasGlob(abs)) return [abs];
+      const matches = shellGlob(abs, { dot: true });
+      // code need not expand a name: an existing `app/[slug]/.env` is that very file
+      if (exists(literal(abs))) matches.push(literal(abs));
+      return matches;
     });
     const paths = found.flat();
     if (found.some((f) => f.truncated)) st.hits.push({ decision: "ask", id: "path:read", reason: `${label} — the pattern matches too many files to check. Name the files.` });
@@ -1282,6 +1291,11 @@ export function decideReadGlobs(ctx, policy, patterns, cwd = ctx.root) {
     const k = parts.findIndex((c) => /[*?[{]/.test(c));
     const prefix = k === -1 ? abs : k === 0 ? root : root + parts.slice(0, k).join("/");
     const g = k === -1 ? "" : parts.slice(k).join("/");
+    // a name may hold these characters as written (Next.js `app/[slug]/.env`): that file is read too
+    if (k !== -1 && exists(abs)) {
+      const own = decidePath(ctx, policy, abs, "read", "/");
+      if (own.decision !== "allow") return { decision: own.decision, reason: `${raw}: ${own.reason}` };
+    }
     const self = decidePath(ctx, policy, prefix, "read", "/");
     if (self.decision !== "allow") return { decision: self.decision, reason: `${raw}: ${self.reason}` };
     if (!isDirectory(prefix)) continue;
@@ -1292,7 +1306,7 @@ export function decideReadGlobs(ctx, policy, patterns, cwd = ctx.root) {
     const worst = worstIn(st, files, "read", (f) => {
       const rel = normalizePath(path.relative(prefix, f));
       if (!g) return true;
-      return matchGlob(rel, g) || (bare && matchGlob(path.basename(f), g)) || matchGlob(rel, `${g.replace(/\/$/, "")}/**`);
+      return matchGlob(rel, g, "any") || (bare && matchGlob(path.basename(f), g, "any")) || matchGlob(rel, `${g.replace(/\/$/, "")}/**`, "any");
     });
     if (worst) return { decision: worst.res.decision, reason: `${raw} matches ${rootRel(st, worst.path)}: ${worst.res.reason}` };
     if (entries.truncated) return { decision: "ask", reason: `${raw} — ${rootRel(st, prefix)} holds more than ${WALK_LIMIT} entries, too many to check for protected files. Narrow the pattern.` };

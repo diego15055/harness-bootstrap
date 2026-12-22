@@ -20,6 +20,14 @@ projects is `engine/VERSION`; `scaffold --upgrade` reads this file to tell users
   `.claude`, `.cline`, `.cursor`, `.gemini`, `.github` or `.kiro`) is no longer treated as project
   code: detection does not list it as a component or count it as agent configuration, and guards do
   not scan it. The command policy still sees every file.
+- The command policy crashed, blocking the call, on a bracket class with a reversed range: a
+  Markdown link in an inline Python string, or a route folder such as `app/[user-id]/`. Such a
+  class now counts as any character where a match widens what is judged, and as nothing in a search
+  exclusion. A glob written in the policy files with such a range is still reported as an error.
+- `dependency-add` asked about `npm install 2>&1` and `npm install > log.txt`: a redirect was taken
+  for a package name (also `pnpm`, `bun`, `pip` and `go`).
+- `detect.mjs --format plan` wrote `"mode": "brownfield"` for a folder with no code, a plan that
+  `scaffold.mjs` rejected. It now writes `greenfield`.
 
 ### Security
 
@@ -93,6 +101,8 @@ projects is `engine/VERSION`; `scaffold --upgrade` reads this file to tell users
   accepts (`--no-veri`, `--mirr`).
 - `scaffold --upgrade` refreshes default command rules the project never edited and adds new
   ones; edited rules are kept and listed.
+- A file whose name holds brackets as written (`app/[slug]/.env`) was read as a glob only: the
+  read tools and inline code could reach it. The name itself is now judged too.
 
 ## [1.0.0] — 2026-12-20
 
