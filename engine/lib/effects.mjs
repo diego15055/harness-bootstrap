@@ -6,7 +6,11 @@
 //   recursive: "all" (every file below), "visible" (not hidden, not git-ignored: rg/ag defaults),
 //              "nohidden" (not hidden), or undefined (the path itself).
 //   into:      the destination is a directory receiving these sources (cp/mv/ln semantics).
+import { WIN, isAbs } from "./paths.mjs";
 import { UNKNOWN, replacePlaceholder } from "./shell.mjs";
+
+/** What precedes the path in a file URL (file:///C:/x names C:/x on Windows). */
+export const FILE_URL = WIN ? /^file:\/\/(?:localhost)?(?:\/(?=[A-Za-z]:))?/i : /^file:\/\/(?:localhost)?/i;
 
 const tokOf = (v) => ({ v, pat: v, quoted: true, dyn: false });
 
@@ -79,7 +83,7 @@ export const COMMANDS = {
   // PowerShell cmdlets and aliases
   "get-content": { args: "read", ci: true, v: ["-encoding", "-totalcount", "-tail", "-head", "-first", "-last", "-delimiter", "-readcount", "-filter", "-include", "-exclude", "-stream"], r: ["-path", "-literalpath"] },
   gc: { alias: "get-content" }, type: { alias: "get-content" },
-  "select-string": { args: "none", ci: true, v: ["-pattern", "-encoding", "-context", "-include", "-exclude"], r: ["-path", "-literalpath"] }, sls: { alias: "select-string" },
+  "select-string": { args: "pattern", ci: true, v: ["-encoding", "-context", "-include", "-exclude"], pattern: ["-pattern"], r: ["-path", "-literalpath"] }, sls: { alias: "select-string" },
   "set-content": { args: "write", ci: true, v: ["-value", "-encoding", "-filter", "-include", "-exclude", "-stream"], w: ["-path", "-literalpath"] }, sc: { alias: "set-content" },
   "add-content": { args: "write", ci: true, v: ["-value", "-encoding", "-filter", "-include", "-exclude", "-stream"], w: ["-path", "-literalpath"] }, ac: { alias: "add-content" },
   "clear-content": { args: "write", ci: true, w: ["-path", "-literalpath"] }, clc: { alias: "clear-content" },
@@ -95,6 +99,15 @@ export const COMMANDS = {
 // Not here on purpose: date (-f), man (./page), tldr (--render), hostname/pkill/pgrep (-F).
 for (const n of ["echo", "printf", "which", "whereis", "type", "realpath", "readlink", "dirname", "basename", "unset", "pwd", "sleep", "kill", "true", "false", ":", "exit", "return", "hash", "trap", "wait", "umask", "ulimit", "test", "[", "[[", "seq", "yes", "id", "whoami", "uname", "nproc", "jobs", "fg", "bg", "disown", "popd", "dirs", "shopt", "unalias", "let", "getopts", "help", "ps", "lsof"]) COMMANDS[n] ??= { args: "none" };
 
+if (WIN) {
+  COMMANDS.rmdir = { alias: "remove-item" };
+  COMMANDS.more = { alias: "get-content" };
+  COMMANDS.mklink = { args: "write" };
+}
+// cmd builtins take /switches; /s and /e recurse
+const CMD_SWITCHES = new Set(["del", "erase", "rd", "rmdir", "copy", "move", "ren", "rename", "type", "more", "xcopy", "robocopy", "mklink", "findstr", "find"]);
+const SWITCH = /^\/[a-z?]{1,4}(?::\S*)?$/i;
+
 // Formatters/fixers rewrite the files they are given when one of these flags (or subcommands) is present.
 const FIXERS = {
   prettier: ["--write", "-w"], eslint: ["--fix"], biome: ["--write", "--apply", "--apply-unsafe", "--fix", "format"], black: [true], isort: [true],
@@ -107,7 +120,7 @@ const FIXERS = {
 export const INTERPRETERS = {
   node: { code: ["-e", "--eval", "-p", "--print"], lang: "js" }, nodejs: { code: ["-e", "--eval", "-p", "--print"], lang: "js" },
   deno: { code: ["eval"], sub: true, lang: "js" }, bun: { code: ["-e", "--eval", "-p", "--print"], lang: "js" },
-  python: { code: ["-c"], lang: "py" }, python2: { code: ["-c"], lang: "py" }, python3: { code: ["-c"], lang: "py" }, pypy: { code: ["-c"], lang: "py" }, pypy3: { code: ["-c"], lang: "py" },
+  python: { code: ["-c"], lang: "py" }, python2: { code: ["-c"], lang: "py" }, python3: { code: ["-c"], lang: "py" }, pypy: { code: ["-c"], lang: "py" }, pypy3: { code: ["-c"], lang: "py" }, py: { code: ["-c"], lang: "py" },
   ruby: { code: ["-e"], lang: "rb" }, perl: { code: ["-e", "-E"], lang: "pl" }, php: { code: ["-r"], lang: "php" }, lua: { code: ["-e"], lang: "lua" }, luajit: { code: ["-e"], lang: "lua" },
   Rscript: { code: ["-e"], lang: "r" }, julia: { code: ["-e", "--eval"], lang: "jl" }, elixir: { code: ["-e", "--eval"], lang: "ex" }, groovy: { code: ["-e"], lang: "groovy" },
   osascript: { code: ["-e"], lang: "applescript" }, tclsh: { code: [], lang: "tcl" }, swift: { code: ["-e"], lang: "swift" },
@@ -240,10 +253,45 @@ export function fileEffects(a, seg = { redirs: [] }) {
   if (a.kind !== "cmd") return fx;
   const cmd = a.cmd;
   // xargs appends its input: what the pipe feeds it when known (policy.mjs), else anything
-  const args = a.xargs ? [...a.args, ...(a.xargsInput?.length ? a.xargsInput : [unknownTok()])] : a.args;
+  let args = a.xargs ? [...a.args, ...(a.xargsInput?.length ? a.xargsInput : [unknownTok()])] : a.args;
   const stdin = seg.redirs.filter((r) => r.op === "heredoc" || r.op === "herestring").map((r) => (r.op === "heredoc" ? r.body : r.word?.v ?? ""));
   const R = (tok, extra) => tok && fx.reads.push({ tok, ...extra });
   const W = (tok, extra) => tok && fx.writes.push({ tok, ...extra });
+
+  if (WIN && cmd === "cmd") {
+    // cmd /c "type .env" (Git Bash: cmd //c …)
+    const c = args.findIndex((t) => /^\/{1,2}[ckr]$/i.test(t.v));
+    if (c !== -1) {
+      const rest = args.slice(c + 1);
+      fx.nested.push({ v: rest.map((t) => t.v).join(" "), pat: rest.map((t) => t.pat).join(" "), dyn: rest.some((t) => t.dyn) });
+      return fx;
+    }
+  }
+  if (WIN && (cmd === "start" || cmd === "start-process" || cmd === "saps")) {
+    // start "title" /b cmd args · Start-Process cmd -ArgumentList "args"
+    const rest = args.filter((t) => t.v && !SWITCH.test(t.v) && !/^-/.test(t.v)).map((t) => t.v);
+    const switches = args.find((t) => /^\/{1,2}[ckr]$/i.test(t.v));
+    const at = rest.findIndex((v) => /^cmd(?:\.exe)?$/i.test(v));
+    if (switches && at !== -1) rest.splice(at + 1, 0, "/c");
+    // the first word may be a window title: read the line with and without it
+    fx.nested.push(tokOf(rest.join(" ")));
+    if (cmd === "start" && rest.length > 1) fx.nested.push(tokOf(rest.slice(1).join(" ")));
+    return fx;
+  }
+  if (WIN && CMD_SWITCHES.has(cmd) && args.some((t) => SWITCH.test(t.v))) {
+    const recurse = args.some((t) => /^\/(?:s|e|mir)$/i.test(t.v));
+    args = [...args.filter((t) => !SWITCH.test(t.v)), ...(recurse ? [tokOf("-recurse")] : [])];
+  }
+  if (WIN && ["robocopy", "xcopy", "findstr"].includes(cmd)) {
+    const recurse = args.some((t) => t.v === "-recurse");
+    const plain = args.filter((t) => t.v !== "-recurse");
+    if (cmd !== "findstr") {
+      // the contents of the source land directly in the destination, as with rsync src/ dest
+      R(plain[0], { recursive: "all" });
+      if (plain[0]) W(plain[1], { into: [{ ...plain[0], v: `${plain[0].v}/` }], intoForced: true, recursive: "all", rsync: true });
+    } else for (const t of recurse ? [tokOf(".")] : plain.slice(1)) R(t, { recursive: recurse ? "all" : undefined });
+    return fx;
+  }
 
   // shells: -c script, stdin script, or a script file (read)
   if (SHELLS.has(cmd)) {
@@ -277,7 +325,7 @@ export function fileEffects(a, seg = { redirs: [] }) {
     for (const body of stdin) fx.nested.push({ v: body, pat: body, positional: [{ v: cmd, pat: cmd }, ...(stdinScript ? ops : [])] });
     return fx;
   }
-  if (cmd === "eval") {
+  if (cmd === "eval" || cmd === "iex" || cmd === "invoke-expression") {
     fx.nested.push({ v: args.map((t) => t.v).join(" "), pat: args.map((t) => t.pat).join(" "), dyn: args.some((t) => t.dyn) });
     return fx;
   }
@@ -307,6 +355,20 @@ export function fileEffects(a, seg = { redirs: [] }) {
   }
 
   const interp = interpreterOf(cmd);
+  if (interp?.lang === "ps" && !args.some((t) => /^-(?:e|ec|enc\w*|f|file)$/i.test(t.v))) {
+    // -Command takes every remaining word; Windows PowerShell also runs its bare arguments
+    let at = args.findIndex((t) => /^-c(?:o(?:m(?:m(?:a(?:nd?)?)?)?)?)?$/i.test(t.v)) + 1;
+    if (!at) {
+      while (at < args.length && args[at].v.startsWith("-")) at += /^-(?:nop|nol|noe|noni|mta|sta|login)/i.test(args[at].v) ? 1 : 2;
+    }
+    const rest = args.slice(at);
+    if (rest.length) {
+      const text = rest.map((t) => t.v).join(" ").replace(/^\s*(?:&\s*)?\{(.*?)\}?\s*$/s, "$1");
+      fx.scripts.push({ lang: "ps", text, dyn: rest.some((t) => t.dyn), shell: true });
+    }
+    for (const body of stdin) fx.scripts.push({ lang: "ps", text: body, shell: true });
+    return fx;
+  }
   if (interp) {
     const roles = new Map(interp.code.map((n) => [n, { role: "code", arity: 1 }]));
     if (interp.name === "perl") roles.set("-i", { role: "inplace", arity: 0 });
@@ -515,7 +577,7 @@ function curlEffects(args, fx) {
   }
   for (const o of s.opts) if (o.name === "--output-dir" && o.vals[0]) fx.writes.push({ tok: o.vals[0], recursive: "probe" });
   for (const t of s.plain) {
-    const m = /^file:\/\/(?:localhost)?/i.exec(t.v);
+    const m = FILE_URL.exec(t.v);
     if (!m) continue;
     let v = t.v.slice(m[0].length);
     try {
@@ -670,7 +732,7 @@ function gitEffects(args, fx, stdin) {
     i++;
   }
   const base = dirs.length ? dirs.reduce((acc, d) => (acc ? joinTok(acc, d) : d), null) : null;
-  const at = (t) => (base && !t.v.startsWith("/") ? joinTok(base, t) : t);
+  const at = (t) => (base && !isAbs(t.v) ? joinTok(base, t) : t);
   const sub = args[i]?.v;
   const rest = args.slice(i + 1);
   const s = scanArgs(rest, { roles: new Map(["-m", "--message", "-F", "--file", "-s", "--source", "-b", "-B", "--conflict", "-p", "--pathspec-from-file", "-o", "--output"].map((n) => [n, { role: n === "-F" || n === "--file" || n === "--pathspec-from-file" ? "read" : n === "-o" || n === "--output" ? "write" : "value", arity: 1 }])) });
@@ -790,6 +852,6 @@ function tailTok(t, text) {
 }
 
 function joinTok(dir, t) {
-  if (t.v.startsWith("/")) return t;
+  if (isAbs(t.v)) return t;
   return { v: `${dir.v}/${t.v}`, pat: `${dir.pat}/${t.pat}`, quoted: dir.quoted || t.quoted, dyn: dir.dyn || t.dyn };
 }

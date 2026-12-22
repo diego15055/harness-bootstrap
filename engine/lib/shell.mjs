@@ -4,14 +4,15 @@
 // filesystem, or treat them as unknown and fail closed. Redirections, heredocs, command
 // substitutions and the keywords that hide a command (`do`, `then`, `{`…) are all surfaced.
 import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
+import { WIN, UNKNOWN, path, homedir, tmpdir, rootOf } from "./paths.mjs";
+
+export { toAbs } from "./paths.mjs";
+export { UNKNOWN };
 
 export const STAR = "\uE001";
 export const QMARK = "\uE002";
 export const LB = "\uE003";
 export const RB = "\uE004";
-export const UNKNOWN = "\uE005";
 const BOPEN = "\uE006";
 const BCOMMA = "\uE007";
 const BCLOSE = "\uE008";
@@ -384,6 +385,7 @@ const PREFIX = {
   taskset: { positional: 1 },
   xargs: { opts: ["-I", "-n", "-P", "-L", "-d", "-a", "-E", "-s", "--max-args", "--max-procs", "--delimiter", "--arg-file", "--max-lines", "--eof", "--max-chars"], reads: ["-a", "--arg-file"], xargs: true },
   busybox: {},
+  wsl: { opts: ["-d", "--distribution", "-u", "--user", "--cd", "--shell-type"], chdir: ["--cd"] },
   // package runners execute the command that follows
   npx: { opts: ["-p", "--package", "--prefix", "-w", "--workspace"] },
   bunx: { opts: ["-p", "--package"] },
@@ -412,6 +414,12 @@ const RUNNERS = {
   direnv: { sub: ["exec"], opts: [], positional: 1 },
   dotenv: { sub: [], opts: ["-e", "-v", "-c"], reads: ["-e"], dashdash: true },
 };
+
+/** The program a command word runs. Windows ignores letter case and adds the extension itself. */
+export function commandName(word) {
+  const base = path.basename(word);
+  return WIN ? base.toLowerCase().replace(/(?<=.)\.(?:exe|cmd|bat|com|ps1)$/, "") : base;
+}
 
 /**
  * What a segment does, structurally: { kind: "cmd"|"assign"|"loop"|"none", assigns, cmd, words,
@@ -442,7 +450,7 @@ export function analyze(seg) {
       while (w.length && w[0].v.startsWith("-")) w.shift();
       continue;
     }
-    const base = path.basename(v);
+    const base = commandName(v);
     const runner = RUNNERS[base];
     const runSub = runner && (runner.sub.includes(w[1]?.v) ? 1 : runner.dashdash ? 0 : -1);
     const p = PREFIX[base] ?? (runSub >= 0 ? runner : null);
@@ -493,7 +501,7 @@ export function analyze(seg) {
     out.xargs = false;
   }
   if (!w.length) return { ...out, kind: out.assigns.length ? "assign" : "none", words: [], args: [] };
-  return { ...out, kind: "cmd", cmd: path.basename(w[0].v), words: w, args: w.slice(1) };
+  return { ...out, kind: "cmd", cmd: commandName(w[0].v), words: w, args: w.slice(1) };
 }
 
 const escapeRe = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -622,12 +630,13 @@ export function substitute(pat, env, { cwd, root, depth = 0 } = {}) {
     const name = bar === -1 ? m[1] : m[1].slice(0, bar);
     let vals;
     if (env?.has(name)) vals = depth < 3 ? env.get(name).flatMap((v) => substitute(v, env, { cwd, root, depth: depth + 1 })) : [UNKNOWN];
-    else if (name === "HOME") vals = [os.homedir()];
+    else if (name === "HOME") vals = [homedir()];
     else if (name === "PWD") vals = [cwd || process.cwd()];
+    else if (WIN && name.toLowerCase() === "null") vals = ["/dev/null"]; // PowerShell: 2>$null
     else if (name === "IFS") vals = [DEFAULT_IFS];
     else if (name === "__TOPLEVEL__") vals = [root || cwd || process.cwd()];
-    else if (name === "__TMP__") vals = [os.tmpdir()];
-    else if (name !== "OLDPWD" && !name.startsWith("__HARNESS") && typeof process.env[name] === "string") vals = [process.env[name]];
+    else if (name === "__TMP__") vals = [tmpdir()];
+    else if (name !== "OLDPWD" && name !== "_" && !name.startsWith("__HARNESS") && typeof process.env[name] === "string") vals = [process.env[name]];
     else vals = [UNKNOWN];
     if (bar !== -1) {
       const word = ALTERNATES[Number(m[1].slice(bar + 2))];
@@ -684,23 +693,6 @@ export const isPattern = (p) => ANY_MARK.test(p);
 export const hasUnknown = (p) => p.includes(UNKNOWN);
 export const hasGlob = (p) => GLOB_MARK.test(p);
 
-/** Join a pattern onto a base directory (absolute path or UNKNOWN); UNKNOWN-led patterns may be absolute. */
-export function toAbs(p, base) {
-  if (p.startsWith("/")) return normalize(p);
-  if (p.startsWith(UNKNOWN)) return normalize(p);
-  return normalize(`${base}/${p}`);
-}
-
-function normalize(p) {
-  const out = [];
-  for (const part of p.split("/")) {
-    if (part === "" || part === ".") continue;
-    if (part === ".." && out.length && !out[out.length - 1].includes(UNKNOWN)) out.pop();
-    else if (part !== "..") out.push(part);
-  }
-  return (p.startsWith(UNKNOWN) ? "" : "/") + out.join("/");
-}
-
 /** Regex source for a pattern: UNKNOWN is anything (slashes included), globs stay within a segment. */
 function patternRegex(p) {
   let re = "";
@@ -731,9 +723,10 @@ function patternRegex(p) {
  * dot unless `dot`; a `**` segment also matches nested directories (globstar/zsh, conservatively).
  */
 export function shellGlob(abs, { dot = false, limit = 2000 } = {}) {
-  let dirs = ["/"];
+  const root = rootOf(abs);
+  let dirs = [root];
   let truncated = false;
-  for (const comp of abs.split("/").filter(Boolean)) {
+  for (const comp of abs.slice(root.length).split("/").filter(Boolean)) {
     if (!GLOB_MARK.test(comp)) {
       dirs = dirs.map((d) => path.join(d, comp));
       continue;
@@ -747,7 +740,7 @@ export function shellGlob(abs, { dot = false, limit = 2000 } = {}) {
         for (const e of tree) if (isDirectory(e) && (dot || !/\/\./.test(e.slice(d.length)))) next.push(e);
       }
     } else {
-      const re = new RegExp(`^${patternRegex(comp)}$`);
+      const re = new RegExp(`^${patternRegex(comp)}$`, WIN ? "i" : "");
       for (const d of dirs) {
         let names;
         try {
@@ -797,8 +790,10 @@ function isDirectory(p) {
  */
 export function unknownMatcher(abs, { subtree = false } = {}) {
   const first = abs.search(ANY_MARK);
-  const prefix = abs.startsWith(UNKNOWN) || first <= 0 ? "/" : abs.slice(0, abs.lastIndexOf("/", first)) || "/";
-  return { prefix, re: new RegExp(`^${patternRegex(abs)}${subtree ? "(?:/.*)?" : ""}$`) };
+  const root = rootOf(abs);
+  const dir = abs.slice(0, abs.lastIndexOf("/", first));
+  const prefix = abs.startsWith(UNKNOWN) || first <= 0 ? "/" : dir.length < root.length ? root : dir;
+  return { prefix, re: new RegExp(`^${patternRegex(abs)}${subtree ? "(?:/.*)?" : ""}$`, WIN ? "i" : "") };
 }
 
 const HEAVY_DIRS = new Set(["node_modules", ".git", "dist", "build", ".next", "target", "vendor", ".venv", "venv", "__pycache__", "coverage", ".turbo", ".cache", ".gradle", "Pods", "DerivedData", ".terraform"]);

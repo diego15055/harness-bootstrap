@@ -4,6 +4,7 @@ import { AGENTS, detectHost } from "./agents.mjs";
 import { loadPolicy, decideCommand, decidePath, decideMcp, decideSearch, decideReadGlobs, unwrapShell, canonical } from "./policy.mjs";
 import { patchPaths } from "./effects.mjs";
 import { normalizePath } from "./glob.mjs";
+import { absolute } from "./paths.mjs";
 import { renderStatus, sessionState, readLastVerify, pruneSessions } from "./state.mjs";
 import { treeFingerprint, isGitRepo, git } from "./util.mjs";
 
@@ -209,7 +210,7 @@ export function respondStop(agent, reason, { block }) {
 // ------------------------------------------------------------------ handlers
 
 function toRel(ctx, p, cwd) {
-  const abs = path.resolve(cwd || ctx.root, p);
+  const abs = absolute(p, cwd || ctx.root);
   for (const [a, root] of [[abs, ctx.root], [canonical(abs), canonical(ctx.root)]]) {
     const r = path.relative(root, a);
     if (!r.startsWith("..") && !path.isAbsolute(r)) return normalizePath(r);

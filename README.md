@@ -686,6 +686,10 @@ To add one later, add its ID to `agents.enabled` in `harness/config.json` and ru
 - **CI is the source of truth.** Local hooks can be absent or skipped. Make `verify` required.
 - **Unknown means ask.** Commands whose target is known only at run time, or that give a protected file
   to an unknown program, need approval.
+- **Windows.** The policy understands Git Bash, PowerShell and cmd, and because it cannot tell which one
+  runs a line, it keeps the strictest reading. So `cat *` is denied in a folder that holds a `.env`, even
+  though Git Bash would skip it: name the files instead. PowerShell and cmd are modeled less completely
+  than POSIX shells.
 - **Secrets stay out.** The skill records variable names, never values.
 - **Agents change.** Adapters follow each agent's documented hook format; if one changes it, the adapter
   needs an update.
