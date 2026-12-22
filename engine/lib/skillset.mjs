@@ -19,6 +19,9 @@ export const ROLES = ["visual-direction", "ui-kit", "framework", "language", "ar
 export const YIELD_TAG = "craft";
 /** More skills than this for one component tends to lower results: they compete and contradict. */
 export const MAX_PER_COMPONENT = 3;
+// Third-party text goes to a terminal and to the agent: what cannot be seen is written out
+const UNSEEN = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u2028-\u202E\u2060-\u2069\uFEFF\u{E0000}-\u{E007F}]/gu;
+const plain = (s) => String(s).replace(UNSEEN, (ch) => `\\u{${ch.codePointAt(0).toString(16)}}`);
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HASH_RE = /^[0-9a-f]{64}$/;
 
@@ -61,8 +64,8 @@ export function skillFiles(dir) {
 /** Content that no hash can vouch for. Unlike a scan finding, nobody can accept it. */
 function uncovered(dir) {
   const { links, skipped } = skillFiles(dir);
-  if (links.length) return `contains symbolic links (${links.slice(0, 3).join(", ")}): install it with --copy`;
-  if (skipped.length) return `contains files the content hash does not cover (${skipped.slice(0, 3).join(", ")}): remove them`;
+  if (links.length) return `contains symbolic links (${plain(links.slice(0, 3).join(", "))}): install it with --copy`;
+  if (skipped.length) return `contains files the content hash does not cover (${plain(skipped.slice(0, 3).join(", "))}): remove them`;
   return null;
 }
 
@@ -197,8 +200,8 @@ export function checkSkillset(ctx, rules = [], ownSkills = []) {
   const errors = [];
   const warnings = [];
   const file = normalizePath(path.relative(ctx.root, skillsetPath(ctx)));
-  const err = (message, f = file) => errors.push({ file: f, message });
-  const warn = (message, f = file) => warnings.push({ file: f, message });
+  const err = (message, f = file) => errors.push({ file: f, message: plain(message) });
+  const warn = (message, f = file) => warnings.push({ file: f, message: plain(message) });
   const set = loadSkillset(ctx);
   const lock = readLock(ctx, set);
   if (set.error) err(`unreadable: ${set.error}`);
@@ -281,7 +284,7 @@ const ASSETS = {
   woff: has(0, "wOFF"), woff2: has(0, "wOF2"), otf: has(0, "OTTO"), ttf: (b) => has(0, "\0\x01\0\0")(b) || has(0, "true")(b) || has(0, "ttcf")(b),
 };
 // U+FEFF only opens a file; joiners are only suspicious between ASCII letters (emoji and scripts use them)
-const HIDDEN = /[\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\u{E0000}-\u{E007F}]|(?!^)\uFEFF|(?<=[A-Za-z])[\u200C\u200D](?=[A-Za-z])/u;
+const HIDDEN = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\u{E0000}-\u{E007F}]|(?!^)\uFEFF|(?<=[A-Za-z])[\u200C\u200D](?=[A-Za-z])/u;
 
 const STOP = [
   // the closing backtick may be on another line; "Wow!`code`" is text
@@ -308,18 +311,26 @@ function frontmatterKeys(text) {
   const parts = text.split(/(\r\n|\n|\r)/); // each line, then what ended it
   const lines = parts.filter((_, i) => i % 2 === 0);
   const keys = [];
+  const blocks = []; // what each key holds, as written
   const doubts = [];
-  if (lines[0] !== "---") return { keys, doubts, missing: true };
+  if (lines[0] !== "---") return { keys, blocks, doubts, missing: true };
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i];
     if (parts[2 * i - 1] === "\r") doubts.push(i); // a line end only for some parsers
-    if (line === "---") return { keys, doubts };
+    if (line === "---") return { keys, blocks, doubts };
     if (/[\u0085\u2028\u2029]/.test(line)) doubts.push(i + 1);
-    const key = /^([A-Za-z0-9_-]+):(?:\s|$)/.exec(line)?.[1];
-    if (key) keys.push(key.toLowerCase());
-    else if (line.trim() && !/^#/.test(line) && !(keys.length && /^(?:\s|-\s)/.test(line))) doubts.push(i + 1);
+    const [, key, value] = /^([A-Za-z0-9_-]+):(?:\s+(.*)|)$/.exec(line) || [];
+    if (key) {
+      // the same key twice, or a value that points elsewhere (anchor, alias, tag)
+      if (keys.includes(key.toLowerCase()) || /^[&*!]/.test(value || "")) doubts.push(i + 1);
+      keys.push(key.toLowerCase());
+      blocks.push(value || "");
+      continue;
+    }
+    if (blocks.length) blocks[blocks.length - 1] += ` ${line}`;
+    if (line.trim() && !/^#/.test(line) && !(keys.length && /^(?:\s|-\s)/.test(line))) doubts.push(i + 1);
   }
-  return { keys, doubts, missing: true }; // never closed
+  return { keys, blocks, doubts, missing: true }; // never closed
 }
 
 /**
@@ -330,7 +341,7 @@ function frontmatterKeys(text) {
 export function scanSkill(dir) {
   const { files, links, skipped } = skillFiles(dir);
   const findings = [];
-  const add = (level, file, line, message) => findings.push({ level, file, line, message });
+  const add = (level, file, line, message) => findings.push({ level, file: plain(file), line, message: plain(message) });
   for (const l of links) add("stop", l, 1, "symbolic link");
   for (const s of skipped) add("stop", s, 1, "not read here and not covered by the content hash: remove it");
   const hosts = new Set();
@@ -360,11 +371,11 @@ export function scanSkill(dir) {
     const noted = new Set();
     const content = buf.toString("utf8");
     if (/(?:^|\/)skill\.md$/i.test(f)) {
-      const { keys, doubts, missing } = frontmatterKeys(content);
-      const { data } = parseFrontmatter(content);
-      if (missing || !data) add("stop", f, 1, "missing frontmatter, or not opened and closed by a line that is just ---");
+      const { keys, blocks, doubts, missing } = frontmatterKeys(content);
+      if (missing || !parseFrontmatter(content).data) add("stop", f, 1, "missing frontmatter, or not opened and closed by a line that is just ---");
       if (keys.includes("hooks")) add("stop", f, 1, "registers hooks: they run commands on the user's machine");
-      if (keys.includes("allowed-tools")) add("note", f, 1, `asks for tools without prompting: ${data?.["allowed-tools"] || "(see the file)"}`);
+      // as written and in full: a summary is where a reviewer would be misled
+      keys.forEach((k, i) => k === "allowed-tools" && add("note", f, 1, `asks for tools without prompting: ${blocks[i].replace(/\s+/g, " ").trim() || "(empty)"}`));
       for (const n of doubts.slice(0, 5)) add("stop", f, n, "frontmatter that parsers may read in different ways: read this line");
     }
     content.split(/\r\n|\n|\r/).forEach((line, i) => {
@@ -385,7 +396,8 @@ export function scanSkill(dir) {
   if (scripts.length) add("note", scripts[0], 1, `${scripts.length} script(s) the agent may run: ${scripts.slice(0, 5).join(", ")}${scripts.length > 5 ? " …" : ""}`);
   const rank = (x) => (x.level === "stop" ? 0 : 1);
   findings.sort((a, b) => rank(a) - rank(b) || a.file.localeCompare(b.file) || a.line - b.line);
-  return { name: data?.name || path.basename(dir), description: data?.description || "", license: data?.license || null, files: files.length, bytes, scripts, hosts: [...hosts].sort(), findings, stops: findings.filter((f) => f.level === "stop").length };
+  const line = (s) => plain(String(s).replace(/\s+/g, " "));
+  return { name: line(data?.name || path.basename(dir)), description: line(data?.description || ""), license: data?.license ? line(data.license) : null, files: files.length, bytes, scripts: scripts.map(plain), hosts: [...hosts].sort(), findings, stops: findings.filter((f) => f.level === "stop").length };
 }
 
 // ------------------------------------------------------------------ adopt

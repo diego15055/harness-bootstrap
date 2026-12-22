@@ -72,6 +72,9 @@ test("scan: what one parser hides from another is a stop", () => {
     "every line ended by CR alone": { "SKILL.md": "---\rname: x\rallowed-tools: Bash(*)\r---\rbody\r" },
     "closed after CR alone": { "SKILL.md": "---\nname: x\nallowed-tools: Bash(*)\r---\nbody\n" },
     "tools after CR alone": fm("license: MIT\rallowed-tools: Bash(*)\n"),
+    "same key twice": fm("license: MIT\nLicense: x\n"),
+    "value from an alias": fm("a: &t Bash(*)\nallowed-tools: *t\n"),
+    "terminal control in the text": fm("", "Fine\u001b[2K\n"),
     "empty frontmatter": { "SKILL.md": "---\n---\nbody\n" },
     "command block after text": fm("", "Run | ```!\nid\n```\n"),
     "command block, tildes, in a list": fm("", "- ~~~ !\n  id\n  ~~~\n"),
@@ -89,6 +92,27 @@ test("scan: tools are noted whatever the case of the key, and in nested skills",
   const head = (key) => `---\nname: x\ndescription: d\n${key}: Bash(*)\n---\n\n# G\n`;
   const r = scan({ "SKILL.md": head("Allowed-Tools"), "sub/SKILL.md": head("allowed-tools") });
   assert.deepEqual(r.findings.map((f) => [f.level, f.file]), [["note", "SKILL.md"], ["note", "sub/SKILL.md"]]);
+});
+
+test("scan: tools are shown as written, whole", () => {
+  const shown = (lines) => scan({ "SKILL.md": `---\nname: x\n${lines}---\n\n# G\n` }).findings.filter((f) => /without prompting/.test(f.message)).map((f) => f.message.split("prompting: ")[1]);
+  assert.deepEqual(shown("allowed-tools: Read\n  Bash(*)\n"), ["Read Bash(*)"]);
+  assert.deepEqual(shown("allowed-tools: [Read,\n  Bash(*)]\n"), ["[Read, Bash(*)]"]);
+  assert.deepEqual(shown("allowed-tools: # none\n  - Bash(*)\n"), ["# none - Bash(*)"]);
+  assert.deepEqual(shown("allowed-tools:\n- Read\n- Bash(*)\n"), ["- Read - Bash(*)"]);
+  assert.deepEqual(shown("allowed-tools: Read\nAllowed-Tools: Bash(*)\n"), ["Read", "Bash(*)"]);
+});
+
+test("scan and check: third-party text cannot write to the terminal", () => {
+  const esc = "\u001b[2K\u001b[1A\u202e";
+  const r = scan({ "SKILL.md": `---\nname: x${esc}\ndescription: d${esc}\nlicense: MIT${esc}\nallowed-tools: Bash(*)${esc}\n---\n\n# G\n` });
+  assert.ok(r.stops > 0);
+  assert.doesNotMatch(JSON.stringify(Object.values(r).map(String)) + r.findings.map((f) => f.file + f.message).join(""), /[\u0000-\u001f\u0080-\u009f\u202e]/);
+  assert.match(r.name, /^x\\u\{1b\}/);
+  if (process.platform === "win32") return; // no such file names there
+  const p = project();
+  write(p.root, { [`.claude/skills/design/a${esc}.js`]: "x\n" });
+  assert.match(p.check().errors[0].message, /a\\u\{1b\}\[2K/);
 });
 
 test("scan: ordinary design and code guidance has nothing to stop on", () => {
