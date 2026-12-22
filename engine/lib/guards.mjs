@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { matchAny, normalizePath } from "./glob.mjs";
-import { isBinary, readJson, writeJson, sha256, exists, isDir, git, diffNameStatus } from "./util.mjs";
+import { isBinary, readJson, writeJson, sha256, exists, isDir, git, diffNameStatus, isBootstrapSkill } from "./util.mjs";
 import { langOf } from "./scan.mjs";
 import { componentFor } from "./config.mjs";
 
@@ -63,6 +63,8 @@ export function enabledGuards(guards, config, only) {
  * @param opts.base  git ref for guards that compare with a base (e.g. migration-immutable)
  */
 export function runGuards(ctx, guardList, files, opts = {}) {
+  files = files.filter((f) => !isBootstrapSkill(f));
+  const allFiles = opts.allFiles ? opts.allFiles.filter((f) => !isBootstrapSkill(f)) : files;
   const read = opts.read || ((rel) => readWorkingFile(ctx, rel));
   // The engine itself is tested upstream; its sources and fixtures intentionally contain the patterns guards look for.
   const h = ctx.harnessRel === "." ? "" : `${ctx.harnessRel}/`;
@@ -110,7 +112,7 @@ export function runGuards(ctx, guardList, files, opts = {}) {
     if (opts.project && typeof g.scanProject === "function") {
       let res;
       try {
-        res = g.scanProject({ files: opts.allFiles || files, root: ctx.root, config: ctx.config, options, ctx, base: opts.base, git: (args) => git(ctx.root, args), diffNameStatus: (b) => diffNameStatus(ctx.root, b), read: getContent });
+        res = g.scanProject({ files: allFiles, root: ctx.root, config: ctx.config, options, ctx, base: opts.base, git: (args) => git(ctx.root, args), diffNameStatus: (b) => diffNameStatus(ctx.root, b), read: getContent });
       } catch (err) {
         crashes.push({ guard: g.id, file: "(project)", message: err.message });
         continue;

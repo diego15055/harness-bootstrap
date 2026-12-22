@@ -9,7 +9,7 @@
 // and a pre-harness maturity score. Never writes to the target repository.
 import fs from "node:fs";
 import path from "node:path";
-import { listFiles, readText, readJson, exists, isDir, isGitRepo, git, parseArgs, writeFileSafe } from "../engine/lib/util.mjs";
+import { listFiles, isBootstrapSkill, readText, readJson, exists, isDir, isGitRepo, git, parseArgs, writeFileSafe } from "../engine/lib/util.mjs";
 import { extractImports } from "../engine/lib/imports.mjs";
 
 const HARNESS_OWN = /^harness\/(bin|lib|guards|evals|policy|state|ci)\//;
@@ -475,7 +475,7 @@ function commandsFor(cand, ctx) {
 // ── main detection ─────────────────────────────────────────────────────────────────────────────
 export function detect(rootArg) {
   const root = path.resolve(rootArg || process.cwd());
-  const all = listFiles(root).filter((f) => !HARNESS_OWN.test(f));
+  const all = listFiles(root).filter((f) => !HARNESS_OWN.test(f) && !isBootstrapSkill(f));
   const files = new Set(all);
   const byDir = new Map();
   for (const f of all) {

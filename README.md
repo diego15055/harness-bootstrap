@@ -106,15 +106,16 @@ Run this from the root of the project, using the folder your agent reads:
 git clone https://github.com/diego15055/harness-bootstrap.git .agents/skills/harness-bootstrap
 ```
 
-Then tell git to ignore the copy, changing the path if you used another folder:
+Then tell git to ignore the copy, so it is not committed with your project, changing the path if you used another folder:
 
 ```bash
 printf '\n.agents/skills/harness-bootstrap/\n' >> .gitignore
 ```
 
-> [!IMPORTANT]
-> Do not skip the `.gitignore` line. Without it, the skill's own source can be treated as part of your
-> project: detection may list it as a component and the guards may report findings in it.
+> [!NOTE]
+> Detection and guards skip the skill in the folders above, even if you commit it, so no guard checks
+> the files there. Anywhere else in the project (for example `tools/harness-bootstrap/`) it is treated
+> as your code unless git ignores it.
 
 ### Option C: any other agent
 
@@ -698,7 +699,7 @@ bypasses privately, as described in [SECURITY.md](SECURITY.md).
 | The agent does not find the skill | Restart it and check the folder name. Otherwise ask it to read the full path of `SKILL.md`. |
 | `A harness is already installed here` | Use [Upgrade](#upgrade), or edit `harness/config.json`. |
 | `harness/ exists without VERSION/config.json` | It is a hand-made harness. Preview with `--migrate-legacy --dry-run`, then run it without `--dry-run`. |
-| Detection lists `harness-bootstrap` as a component, or guards report files in it | Add the skill folder to `.gitignore` ([Option B](#option-b-inside-one-project)). If it is already tracked, first run `git rm -r --cached <folder>`. |
+| Detection lists `harness-bootstrap` as a component, or guards report files in it | The skill is outside the [folders of Option B](#option-b-inside-one-project), or the harness predates this fix. Move the skill to one of them, add its folder to `.gitignore` (if it is tracked, first run `git rm -r --cached <folder>`), or [upgrade](#upgrade) the harness. |
 | `agent adapters out of date` | Run `sync` and commit the result. |
 | `AGENTS.md` is over budget | Move prose into rules, skills or ADRs. |
 | A legitimate command is denied | Run `policy --cmd "<command>"` to see which rule matched. Run it yourself, or change the policy. |

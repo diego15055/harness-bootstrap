@@ -127,6 +127,17 @@ function splitZ(out) {
   return (out || "").split("\0").filter(Boolean).map(normalizePath);
 }
 
+/**
+ * The harness-bootstrap skill itself, copied (or linked) into an agent's skills folder of the project.
+ * It is a tool, not project code: detection and guards skip it. Other skills there are not skipped.
+ * Not applied in listFiles(): the command policy must keep seeing every file.
+ */
+const BOOTSTRAP_SKILL = /^\.(agents|claude|cline|cursor|gemini|github|kiro)\/skills\/harness-bootstrap(\/|$)/;
+
+export function isBootstrapSkill(file) {
+  return BOOTSTRAP_SKILL.test(file);
+}
+
 /** All files of the project: tracked + untracked-not-ignored when in git, else a bounded walk. */
 export function listFiles(root, { maxFiles = 200000 } = {}) {
   if (isGitRepo(root)) {

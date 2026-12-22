@@ -86,3 +86,14 @@ test("suppressions honours harness-ignore with a reason, like every guard", asyn
   assert.equal(suppressed.length, 1);
   assert.deepEqual(findings.map((f) => f.line), [3]);
 });
+
+test("guards skip a copy of the harness-bootstrap skill, and nothing else in the skills folders", async () => {
+  const { ctx, list } = await coreGuards(["secrets"]);
+  const content = `export const key = "${fakeAwsKey()}";\n`;
+  const files = [".agents/skills/harness-bootstrap/tests/a.mjs", ".claude/skills/harness-bootstrap/a.mjs", ".agents/skills/other/a.mjs", "src/skills/harness-bootstrap/a.mjs"];
+  let seen;
+  const spy = { id: "spy", severity: "error", scanProject: (p) => ((seen = p.files), []) };
+  const { findings } = runGuards(ctx, [...list, spy], files, { read: () => content, project: true, allFiles: files });
+  assert.deepEqual(findings.map((f) => f.file), files.slice(2));
+  assert.deepEqual(seen, files.slice(2), "repository-level guards");
+});

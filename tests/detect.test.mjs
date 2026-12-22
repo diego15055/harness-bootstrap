@@ -34,3 +34,33 @@ test("detect suggests layers that describe the folders as they are", { timeout: 
     { name: "domain", path: "src/domain", mayImport: [] },
   ]);
 });
+
+test("detect ignores a copy of this skill inside the project, but not other skills", { timeout: 60_000 }, () => {
+  const files = {
+    "package.json": { name: "shop", private: true, dependencies: { fastify: "5.0.0" } },
+    "src/server.ts": "export const app = {};\n",
+  };
+  const skill = (dir) => ({
+    [`${dir}/SKILL.md`]: "---\nname: harness-bootstrap\n---\n",
+    [`${dir}/package.json`]: { name: "harness-bootstrap", type: "module" },
+    [`${dir}/scripts/detect.mjs`]: "export const x = 1;\n",
+    [`${dir}/tests/a.test.mjs`]: "export const y = 1;\n",
+  });
+  const inventory = (extra, git = true) => {
+    const root = tmpDir("hb-self-");
+    if (git) gitInit(root);
+    write(root, { ...files, ...extra });
+    if (git) run("git", ["add", "-A"], { cwd: root });
+    const r = detectCli(["--root", root]);
+    assert.equal(r.code, 0, r.out);
+    const inv = JSON.parse(r.stdout);
+    return { paths: inv.components.map((c) => c.path), files: inv.files, agents: JSON.stringify(inv.agents ?? null) };
+  };
+  const plain = inventory({});
+  for (const dir of [".agents", ".claude", ".kiro", ".cline"]) {
+    assert.deepEqual(inventory(skill(`${dir}/skills/harness-bootstrap`)), plain, dir);
+  }
+  assert.deepEqual(inventory(skill(".agents/skills/harness-bootstrap"), false), inventory({}, false), "without git");
+  assert.notDeepEqual(inventory(skill(".agents/skills/harness-bootstrap-extra")).files, plain.files);
+  assert.notDeepEqual(inventory(skill("tools/skills/harness-bootstrap")).files, plain.files);
+});

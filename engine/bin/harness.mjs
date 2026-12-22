@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { loadContext } from "../lib/config.mjs";
-import { parseArgs, c, readText, listFiles, stagedFiles, changedFiles, stagedContent, isGitRepo, git, estimateTokens, exists } from "../lib/util.mjs";
+import { parseArgs, c, readText, listFiles, stagedFiles, changedFiles, stagedContent, isGitRepo, git, estimateTokens, exists, isBootstrapSkill } from "../lib/util.mjs";
 import { normalizePath } from "../lib/glob.mjs";
 import { loadRules, rulesFor, renderRulesFor, renderRule } from "../lib/rules.mjs";
 import { loadGuards, enabledGuards, runGuards, loadBaseline, classify, nextBaseline, saveBaseline, baselineGrowthSince } from "../lib/guards.mjs";
@@ -286,7 +286,7 @@ async function guardCommand(ctx, paths, flags) {
   }
 
   const { fixed } = classify(findings, baseline, scope);
-  const summary = guardSummary(findings, fixed, { files: files.length, guards: list.length });
+  const summary = guardSummary(findings, fixed, { files: files.filter((f) => !isBootstrapSkill(f)).length, guards: list.length });
   let failed = summary.newErrors > 0 || crashes.length > 0 || (flags.strict && summary.newWarnings > 0);
   let growthMsg = "";
   if (flags.ci && flags.base) {

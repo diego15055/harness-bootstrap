@@ -7,6 +7,13 @@ projects is `engine/VERSION`; `scaffold --upgrade` reads this file to tell users
 
 ## [Unreleased]
 
+### Fixed
+
+- A copy of this skill inside the project (`.agents/skills/harness-bootstrap/` or the same folder under
+  `.claude`, `.cline`, `.cursor`, `.gemini`, `.github` or `.kiro`) is no longer treated as project
+  code: detection does not list it as a component or count it as agent configuration, and guards do
+  not scan it. The command policy still sees every file.
+
 ### Security
 
 - **Command policy judges effects, not spelling.** A new shell model (`engine/lib/shell.mjs`) and
