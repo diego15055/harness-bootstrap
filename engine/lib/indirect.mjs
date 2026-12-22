@@ -61,8 +61,9 @@ export function settingCommand(key, tok) {
   if (!GIT_SETTING.test(key)) return null;
   if (tok.v.startsWith("!")) return cut(tok, 1);
   if (/^alias\./i.test(key)) return before("git ", tok);
-  // without the "!" these name a helper of git or a way to update, not a command line
-  if (/\.(?:helper|update)$/i.test(key) && !tok.dyn && !tok.v.startsWith("/")) return null;
+  // git runs `git credential-<value>` in a shell, whatever follows the name of the helper
+  if (/\.helper$/i.test(key) && !tok.v.startsWith("/")) return before("git credential-", tok);
+  if (/\.update$/i.test(key) && !tok.dyn) return null; // a way to update: merge, rebase
   return tok;
 }
 

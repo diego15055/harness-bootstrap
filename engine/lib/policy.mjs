@@ -2,8 +2,8 @@ import fs from "node:fs";
 import { WIN, path, homedir, tmpdir, isAbs, isUnder, expandHome, absolute, rootOf, gitBashAbs } from "./paths.mjs";
 import { matchAny, matchGlob, normalizePath } from "./glob.mjs";
 import { readJson, exists, isGitRepo, listFiles } from "./util.mjs";
-import { lex, parse, analyze, ansiEscape, commandName, substitute, braceExpand, literal, toAbs, shellGlob, unknownMatcher, walkTree, stripGlobalOptions, hasUnknown, hasGlob, isPattern, isDirectory, asPattern, UNKNOWN } from "./shell.mjs";
-import { fileEffects, scanArgs, patchPaths, interpreterOf, FILE_URL, SHELLS, STDIN } from "./effects.mjs";
+import { lex, parse, analyze, commandName, substitute, braceExpand, literal, toAbs, shellGlob, unknownMatcher, walkTree, stripGlobalOptions, hasUnknown, hasGlob, isPattern, isDirectory, asPattern, UNKNOWN, VAR, VEND } from "./shell.mjs";
+import { fileEffects, scanArgs, patchPaths, interpreterOf, FILE_URL, SHELLS } from "./effects.mjs";
 import { commandsInCode, envCommand, settingCommand, settingsList } from "./indirect.mjs";
 import { resolveScope } from "./config.mjs";
 
@@ -362,14 +362,8 @@ const quoteWord = (w) => (w === "" || /[\s"'`;&|]/.test(w) ? JSON.stringify(w) :
 // so flags quoted inside it never look like flags of the command
 const blankWord = (w) => (/\s/.test(w) ? "_" : quoteWord(w));
 
-/**
- * Decide on a shell command (string or argv): command rules plus every path it reads or writes.
- * @returns {{decision: "allow"|"ask"|"deny", hits: {decision, id, reason}[]}}
- */
-export function decideCommand(ctx, policy, command, cwd = ctx.root, depth = 0) {
-  if (Array.isArray(command)) command = unwrapShell(command) ?? command.map(quoteWord).join(" ");
-  const text = WIN ? assignments(String(command)) : String(command);
-  const st = {
+function newState(ctx, policy, text, cwd = ctx.root) {
+  return {
     ctx,
     policy,
     hits: [],
@@ -382,10 +376,21 @@ export function decideCommand(ctx, policy, command, cwd = ctx.root, depth = 0) {
     outputs: new WeakMap(), // what each segment writes, for the command that runs it
     traps: [],
     functions: new Set(),
+    computed: new Set(), // variables that hold what only the run decides
     held: null, // what `exec <…` connected to the input of every later command
     misc: new Map(),
     work: { segments: 0 }, // shared by the shallow copies made for cd-local bases
   };
+}
+
+/**
+ * Decide on a shell command (string or argv): command rules plus every path it reads or writes.
+ * @returns {{decision: "allow"|"ask"|"deny", hits: {decision, id, reason}[]}}
+ */
+export function decideCommand(ctx, policy, command, cwd = ctx.root, depth = 0) {
+  if (Array.isArray(command)) command = unwrapShell(command) ?? command.map(quoteWord).join(" ");
+  const text = WIN ? assignments(String(command)) : String(command);
+  const st = newState(ctx, policy, text, cwd);
   if (WIN) st.dotglob = true; // cmd and PowerShell wildcards match dotfiles
   judgeScript(st, text, depth);
   for (const code of st.traps.splice(0)) judgeNested(st, code, depth);
@@ -512,47 +517,128 @@ function sequence(parts, unknown = null) {
   return { texts, unknown };
 }
 
-/** What a word may hold: as written (the inner shell expands it again), and with the values known here. */
-function wordTexts(st, tok) {
-  if (!tok.dyn) return [tok.v];
-  const known = substitute(tok.pat, st.env, { cwd: st.bases[0], root: st.ctx.root }).filter((x) => !hasUnknown(x)).map(literal);
-  return [...new Set([tok.v, ...known])];
+// Commands whose output is a name, a number or a date: it can stand in a command line.
+const PLAIN_OUTPUT = /^\s*(?:pwd|date|nproc|whoami|hostname|uname(?: -\w+)?|mktemp(?: -d)?|id -[ug]n?|git rev-parse (?:--show-toplevel|(?:--short )?HEAD))\s*$/;
+const VARIABLES = new RegExp(`${VAR}([^|${VEND}]*)`, "g");
+
+/**
+ * Whether part of a word is decided at run time by something of this line: the output of a command,
+ * `read`, an argument of a function. A variable the line never sets is the user's own environment.
+ */
+function isComputed(st, tok) {
+  if (!tok.dyn) return false;
+  if (tok.edited || tok.subs?.some((s) => !PLAIN_OUTPUT.test(s) || st.functions.has(s.trim().split(/\s/)[0]))) return true;
+  return [...tok.pat.matchAll(VARIABLES)].some(([, name]) => st.computed.has(name) || (/^[\d@*]$/.test(name) && (!st.env.has(name) || st.env.get(name).some(hasUnknown))));
 }
 
-/** Escapes of echo -e and printf. */
-function unescapeText(s) {
+/**
+ * What a word may hold: as written (the inner shell expands it again), and with the values known
+ * here. `unknown` names the word when neither says what it will be.
+ */
+function wordTexts(st, tok) {
+  if (!tok.dyn) return { texts: [tok.v], unknown: null };
+  // a variable without a known value may be unset, which leaves nothing: pu'$X'sh is push
+  const known = substitute(tok.pat, st.env, { cwd: st.bases[0], root: st.ctx.root }).map((x) => literal(x.replaceAll(UNKNOWN, "")));
+  return { texts: [...new Set([tok.v, ...known])], unknown: isComputed(st, tok) ? tok.v.trim().slice(0, 80) : null };
+}
+
+const joinTexts = (parts) => sequence(parts.map((p) => p.texts), parts.find((p) => p.unknown)?.unknown);
+
+// Escapes that every shell reads alike; one that no shell knows stays as written.
+const ESCAPES = { a: "\x07", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", "\\": "\\" };
+
+/** An escape that only some shells read, at the start of `rest`: [kind, its length, what it means]. */
+function disputedEscape(rest, format) {
+  const code = /^(?:x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8})/.exec(rest)?.[0];
+  if (code) return [code[0].toLowerCase(), code.length, String.fromCodePoint(Math.min(parseInt(code.slice(1), 16), 0x10ffff))];
+  if (/^e/i.test(rest)) return ["e", 1, "\x1b"];
+  if (format) return /^["'?]/.test(rest) ? [rest[0], 1, rest[0]] : null;
+  const octal = /^[1-7][0-7]{0,2}/.exec(rest)?.[0];
+  return octal ? ["octal", octal.length, String.fromCharCode(parseInt(octal, 8) & 255)] : null;
+}
+
+/**
+ * Escapes in the arguments of echo and printf %b, or in the format of printf (`format`). `disputed`
+ * says whether to read those that only some shells do; `kinds` collects them over several calls.
+ * Returns null when the shells differ in more than one way, or at `\\c`.
+ */
+function unescapeText(s, { format = false, disputed = true, kinds = new Set() } = {}) {
   let out = "";
   for (let i = 0; i < s.length; i++) {
-    const octal = s[i] === "\\" && /^0[0-7]{1,3}/.exec(s.slice(i + 1, i + 5))?.[0];
-    if (octal) {
-      out += String.fromCharCode(parseInt(octal, 8));
-      i += octal.length;
-    } else if (s[i] === "\\" && i + 1 < s.length) {
-      const [text, len] = ansiEscape(s, i + 1);
-      out += text;
-      i += len;
-    } else out += s[i];
+    if (s[i] !== "\\" || i + 1 >= s.length) {
+      out += s[i];
+      continue;
+    }
+    const rest = s.slice(i + 1, i + 11);
+    if (rest[0] === "c") return null;
+    const octal = (format ? /^[0-7]{1,3}/ : /^0[0-7]{0,3}/).exec(rest)?.[0];
+    const other = octal ? null : disputedEscape(rest, format);
+    if (other && kinds.add(other[0]).size > 1) return null;
+    if (octal) out += String.fromCharCode(parseInt(octal, 8) & 255);
+    else if (rest[0] in ESCAPES) out += ESCAPES[rest[0]];
+    else if (other && disputed) out += other[2];
+    else out += s.slice(i, i + 1 + (other?.[1] ?? 1));
+    i += octal?.length ?? other?.[1] ?? 1;
   }
   return out;
 }
 
-function printfText([format = "", ...args]) {
+const MAX_TEXT = 1_000_000;
+
+/** What printf writes, or null when it holds more than the plain conversions (%s, %b, %c, %d). */
+function printfText([format = "", ...args], disputed) {
+  const parts = format.split(/(%(?:%|[-+ #0']*(?:\*|\d+)?(?:\.(?:\*|\d*))?[a-zA-Z]))/);
+  const kinds = new Set();
   let out = "";
   let k = 0;
-  for (let round = 0; round < 200; round++) {
+  do {
     const start = k;
-    out += format.split(/(%(?:%|[-+ #0']*(?:\*|\d+)?(?:\.(?:\*|\d*))?[a-zA-Z]))/).map((part, i) => {
-      if (i % 2 === 0) return unescapeText(part);
-      if (part === "%%") return "%";
-      const size = part.replace(/\*/g, () => args[k++] ?? "0");
-      const arg = args[k++] ?? "";
-      const text = part.endsWith("b") ? unescapeText(arg) : part.endsWith("c") ? arg.slice(0, 1) : arg;
-      const max = /\.(\d*)/.exec(size);
-      return max && /[bs]$/.test(part) ? text.slice(0, Number(max[1] || 0)) : text;
-    }).join("");
-    if (k === start || k >= args.length) break;
-  }
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      if (i % 2 === 0) {
+        const text = part.includes("%") ? null : unescapeText(part, { format: true, disputed, kinds });
+        if (text == null) return null;
+        out += text;
+        continue;
+      }
+      if (part === "%%") {
+        out += "%";
+        continue;
+      }
+      const m = /^%(-*)(\*|[1-9]\d*)?(?:\.(\*|\d*))?([sbcdiu])$/.exec(part);
+      if (!m) return null;
+      const size = (x) => (x === "*" ? args[k++] ?? "0" : x || "0");
+      const width = size(m[2]);
+      const precision = m[3] == null ? null : size(m[3]);
+      if (!/^(?:0|-?[1-9]\d{0,3})$/.test(width) || !/^(?:0*|0*[1-9]\d{0,5})$/.test(m[3] === "*" ? precision.replace(/^0(?=.)/, "x") : precision ?? "0")) return null;
+      const arg = args[k++];
+      let text = arg ?? "";
+      if (/[diu]/.test(m[4])) {
+        text = arg || "0";
+        if (precision != null || !/^(?:0|-?[1-9]\d{0,14})$/.test(text) || (m[4] === "u" && text[0] === "-")) return null;
+      } else if (m[4] === "c") {
+        if (!text || precision != null) return null;
+        text = text[0];
+      } else if (m[4] === "b") text = m[0] === "%b" ? unescapeText(text, { disputed, kinds }) : null;
+      if (text == null || (/[^\0-\x7f]/.test(text) && m[0].length > 2)) return null; // bytes or characters
+      if (precision != null) text = text.slice(0, Number(precision));
+      const w = Math.abs(Number(width));
+      out += m[1] || width[0] === "-" ? text.padEnd(w) : text.padStart(w);
+    }
+    if (k === start) break;
+    if (out.length > MAX_TEXT) return null;
+  } while (k < args.length);
   return out;
+}
+
+/** What echo and printf may write: shells differ in the escapes they read and in the options of echo. */
+function printedTexts(cmd, words) {
+  if (cmd === "printf") return [printfText(words, true), printfText(words, false)];
+  let k = 0;
+  while (/^-[neE]+$/.test(words[k] ?? "")) k++;
+  const text = words.slice(k).join(" ");
+  const end = words.slice(0, k).join("").includes("n") ? "" : "\n";
+  return [`${text}${end}`, ...[true, false].map((disputed) => unescapeText(text, { disputed })).map((t) => (t == null ? null : t + end))];
 }
 
 /** What a segment writes to its output: { texts, unknown }, where `unknown` names what cannot be known. */
@@ -562,23 +648,18 @@ function outputOf(st, seg, input) {
   if (a.kind !== "cmd") return a.prefixes.length ? unknown : NOTHING;
   if (a.words[0].dyn || a.xargs) return unknown;
   if (a.cmd === "echo" || a.cmd === "yes" || a.cmd === "printf") {
-    let words = a.args;
-    let flags = "";
-    if (a.cmd === "echo") while (words[0] && /^-[neE]+$/.test(words[0].v)) flags += (words = [...words]).shift().v;
-    else if (words[0]?.v === "--") words = words.slice(1);
-    if (a.cmd === "printf" && words[0]?.v === "-v") return NOTHING;
-    const { texts, unknown: many } = sequence(words.map((t, i) => wordTexts(st, t).map((v) => (i ? "\0" : "") + v)));
-    const end = flags.includes("n") ? "" : "\n";
-    // sh and zsh read the escapes without -e, bash does not
-    const out = texts.map((t) => t.split("\0")).flatMap((w) => (a.cmd === "printf" ? [printfText(w)] : [w.join(" ") + end, unescapeText(w.join(" ")) + end]));
-    return { texts: [...new Set(out)], unknown: many };
+    const words = a.cmd === "printf" && a.args[0]?.v === "--" ? a.args.slice(1) : a.args;
+    if (a.cmd === "printf" && /^-v/.test(words[0]?.v || "")) return NOTHING;
+    const given = words.map((t) => wordTexts(st, t));
+    const all = joinTexts(given.map((g, k) => (k ? { ...g, texts: g.texts.map((t) => `\0${t}`) } : g)));
+    const texts = all.texts.flatMap((t) => printedTexts(a.cmd, words.length ? t.split("\0") : []));
+    return { texts: [...new Set(texts.filter((t) => t != null))], unknown: all.unknown || (texts.includes(null) ? unknown.unknown : null) };
   }
   if (PASS.has(a.cmd)) {
     const files = a.cmd === "cat" ? scanArgs(a.args).plain : [];
-    const parts = files.filter((t) => t.proc).map((t) => scriptOutput(st, t.proc.script));
-    if (!files.length || files.some((t) => STDIN.test(t.v))) parts.push(stdinOf(st, seg, input) || NOTHING);
+    const stdin = () => stdinOf(st, seg, input);
     // the content of a file runs as if the shell were given the file
-    return sequence(parts.map((p) => p.texts), parts.find((p) => p.unknown)?.unknown);
+    return joinTexts(files.length ? files.map((t) => textOf(st, t, stdin) || NOTHING) : [stdin() || NOTHING]);
   }
   return SILENT.has(a.cmd) ? NOTHING : unknown;
 }
@@ -588,7 +669,32 @@ function outputsOf(st, segs, input) {
     if (!st.outputs.has(x)) st.outputs.set(x, outputOf(st, x, input));
     return st.outputs.get(x);
   });
-  return sequence(parts.map((p) => p.texts), parts.find((p) => p.unknown)?.unknown);
+  return joinTexts(parts);
+}
+
+const DESCRIPTOR = new RegExp(`^/+(?:dev/(?:stdin|fd/(\\d+|${UNKNOWN}))|proc/[^/]+(?:/task/[^/]+)?/fd/(\\d+|${UNKNOWN}))$`);
+
+/** The descriptor a word names by any path (/dev/stdin, /dev//fd/0, /proc/$$/fd/0, `stdin` after cd /dev), or null for a file. */
+function descriptorOf(st, tok) {
+  if (tok.v === "-") return "0";
+  for (const base of st.bases) {
+    for (const alt of expandWord(st, tok, base)) {
+      const abs = toAbs(alt, base);
+      for (const p of [alt, abs, ...(hasGlob(abs) && !hasUnknown(abs) ? shellGlob(abs, {}) : [])]) {
+        const m = DESCRIPTOR.exec(path.posix.normalize(p.replace(/^[A-Za-z]:/, "").replace(/\\/g, "/")));
+        if (m) return m[1] ?? m[2] ?? "0";
+      }
+    }
+  }
+  return null;
+}
+
+/** The text a word stands for when a program opens it: <(…) or a descriptor. Null for a file. */
+function textOf(st, tok, stdin) {
+  if (tok.proc) return scriptOutput(st, tok.proc.script);
+  const fd = descriptorOf(st, tok);
+  if (fd == null) return null;
+  return fd === "0" ? stdin() : { texts: [""], unknown: `file descriptor ${literal(fd)}` };
 }
 
 /** The output of a script inside <(…), which may hold others. */
@@ -599,6 +705,14 @@ function scriptOutput(st, script) {
   return out;
 }
 
+/** What the last command of a line may read from its standard input, for the tests: { texts, unknown }. */
+export function inputText(ctx, policy, line) {
+  const st = newState(ctx, policy, line);
+  const { segments } = parse(line);
+  for (const seg of segments) for (const [name, pat] of analyze(seg).assigns) setVar(st, name, [pat]);
+  return stdinOf(st, segments.at(-1), null);
+}
+
 /** What a segment reads from its standard input, or null when nothing is connected to it. */
 function stdinOf(st, seg, input) {
   // zsh connects every source, one after the other; bash the last one
@@ -606,13 +720,13 @@ function stdinOf(st, seg, input) {
   if (seg.from) parts.push(outputsOf(st, seg.from, input));
   else if (input || st.held) parts.push(input || st.held);
   for (const r of [...seg.redirs, ...(seg.outer || [])]) {
-    if (r.op === "heredoc") parts.push({ texts: [r.body], unknown: null });
+    if (r.op === "heredoc") parts.push(r.text ? wordTexts(st, r.text) : { texts: [r.body], unknown: null });
     else if (r.fd != null && r.fd !== "0") continue;
-    else if (r.op === "herestring" && r.word) parts.push({ texts: wordTexts(st, r.word).map((t) => `${t}\n`), unknown: null });
-    else if (r.op === "<" && r.word?.proc) parts.push(scriptOutput(st, r.word.proc.script));
+    else if (r.op === "herestring" && r.word) parts.push(joinTexts([wordTexts(st, r.word), { texts: ["\n"] }]));
+    else if (r.op === "<" && r.word) parts.push(textOf(st, r.word, () => null) || NOTHING);
     else if (r.op === "<&" && /^[1-9]/.test(r.word?.v || "")) parts.push({ texts: [""], unknown: `file descriptor ${r.word.v}` });
   }
-  return parts.length ? sequence(parts.map((p) => p.texts), parts.find((p) => p.unknown)?.unknown) : null;
+  return parts.length ? joinTexts(parts) : null;
 }
 
 /** A command that runs text it is handed (`fx.runs`): judge the text, or ask when it cannot be known. */
@@ -637,18 +751,28 @@ const ELSEWHERE = new Set(["docker", "podman", "nerdctl", "docker-compose", "kub
 const MAX_TAIL = 500;
 function judgeTail(st, a, depth, stdin) {
   if (ELSEWHERE.has(a.cmd)) return;
-  const seen = new Set();
-  for (let k = 0; k < Math.min(a.args.length, MAX_ARGV); k++) {
-    const t = a.args[k];
+  const ruled = new Map(); // name → whether a rule is about that command
+  const about = (name) => {
+    if (!ruled.has(name)) ruled.set(name, st.policy.compiled.some((r) => r.cmdRe?.test(name) && !r.cmdRe.test(PROBE)));
+    return ruled.get(name);
+  };
+  const plain = (v) => ({ t: "w", v, pat: v, quoted: true, dyn: false });
+  // a variable whose value is known counts as that value; an unknown one is asked with the operands
+  const args = a.args.flatMap((t) => {
+    if (!t.dyn) return [t];
+    const alt = expandWord(st, t, st.bases[0]);
+    return alt.length && !alt.some(hasUnknown) ? alt.map((v) => plain(literal(v))) : [t];
+  });
+  for (let k = 0; k < args.length; k++) {
+    const t = args[k];
     if (t.dyn || /^-|\s/.test(t.v)) continue;
     const name = commandName(t.v);
-    const words = a.args.slice(k);
+    const words = args.slice(k, k + MAX_TAIL + 1);
     if (SHELLS.has(name) || interpreterOf(name) || name === "eval") {
       judgeSegment(st, { words, redirs: [] }, depth + 1, null, stdin && !stdin.unknown ? stdin : null);
       return;
     }
-    if (seen.has(name) || !st.policy.compiled.some((r) => r.cmdRe?.test(name) && !r.cmdRe.test(PROBE))) continue;
-    seen.add(name);
+    if (!about(name)) continue;
     if (words.length > MAX_TAIL) {
       st.hits.push({ decision: "ask", id: "shell:too-complex", reason: `\`${a.cmd}\` is given too many words to check. Split it into simpler commands.` });
       return;
@@ -661,12 +785,13 @@ function ruleHit(st, rule) {
   st.hits.push({ decision: rule.kind, id: rule.id, reason: rule.reason || rule.id });
 }
 
-function setVar(st, name, pats) {
+function setVar(st, name, pats, computed = pats.some(hasUnknown)) {
   const cur = st.env.get(name) || [];
   // union: an earlier value may still be the live one (if/else, subshells), so keep both
   const all = [...new Set([...cur, ...pats])];
   // too many possible values to follow: the value is unknown (never drop one silently)
   st.env.set(name, all.length > 16 ? [UNKNOWN] : all);
+  if (computed || all.length > 16) st.computed.add(name);
   if (name === "IFS") for (const p of pats) st.ifs += p.replace(/[\uE000-\uF8FF]/g, "");
 }
 
@@ -691,7 +816,7 @@ function judgeSegment(st, seg, depth, piped = null, input = null) {
       a.xargsInput = (roots.length ? roots : [{ v: ".", pat: "." }]).flatMap((t) => [t, anyFile(`${t.pat}/${UNKNOWN}`, { names: filters })]);
     }
   }
-  for (const [name, pat] of a.assigns) setVar(st, name, [pat]);
+  for (const [name, pat, tok] of a.assigns) setVar(st, name, [pat], tok ? isComputed(st, tok) : undefined);
   if (!seg.expanded) judgeVariables(st, [...a.assigns.map(([n, , tok]) => [n, tok]), ...a.sets], depth);
   if (a.kind === "loop") {
     if (a.loopVar) setVar(st, a.loopVar, a.loopValues);
@@ -811,7 +936,8 @@ function judgeSegment(st, seg, depth, piped = null, input = null) {
   for (const ref of fx.reads) judgeRef(local, ref, "read");
   for (const ref of fx.writes) judgeRef(local, ref, "write");
   for (const tok of fx.nested) judgeNested(st, tok, depth, stdin);
-  for (const run of fx.runs) judgeRun(local, run, a.cmd, run.proc != null ? scriptOutput(st, run.proc) : a.xargs ? stdinOf(st, seg, input) : stdin, depth);
+  const handed = () => (a.xargs ? stdinOf(st, seg, input) : stdin);
+  for (const run of fx.runs) judgeRun(local, run, a.cmd, run.script ? textOf(local, run.script, handed) : handed(), depth);
   // a function of this line may hand its input to a shell
   if (st.functions.has(head.v) && stdin && !stdin.unknown) judgeRun(local, { shell: true }, a.cmd, stdin, depth);
   if (fx.unmodeled) judgeTail(local, a, depth, stdin);
@@ -902,7 +1028,7 @@ function bindPositional(st, toks, set = (s, n, v) => s.env.set(n, v)) {
 /** A shell string run by sh -c / eval / heredoc, with the arguments it receives as $0, $1… */
 function judgeNested(st, tok, depth, input = null) {
   const run = () => {
-    for (const text of tok.pat ? wordTexts(st, tok) : [tok.v]) judgeScript(st, text, depth + 1, input);
+    for (const text of tok.pat ? wordTexts(st, tok).texts : [tok.v]) judgeScript(st, text, depth + 1, input);
   };
   if (!tok.positional) return run();
   const names = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "@", "*"];

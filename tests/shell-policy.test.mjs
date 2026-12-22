@@ -2,10 +2,12 @@
 // search tools. Every bypass the security review found is a case here.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decideCommand, decideSearch, decideReadGlobs, loadPolicy, scriptMentions } from "../engine/lib/policy.mjs";
+import { spawnSync } from "node:child_process";
+import { decideCommand, decideSearch, decideReadGlobs, inputText, loadPolicy, scriptMentions } from "../engine/lib/policy.mjs";
 import { matchGlob } from "../engine/lib/glob.mjs";
 import { lex, parse, braceExpand, stripGlobalOptions, literal } from "../engine/lib/shell.mjs";
 import { patchPaths, sedFiles } from "../engine/lib/effects.mjs";
+import { WIN } from "../engine/lib/paths.mjs";
 import { memCtx, tmpDir, write, gitInit, run } from "./helpers.mjs";
 
 function project({ git = true, ignoreEnv = true } = {}) {
@@ -218,6 +220,29 @@ const CASES = {
     ["deny", `echo "require('fs').readFileSync('.env')" | node -`],
     ["deny", `echo 'push --force' | xargs git`],
     ["deny", `echo 'git push --force' | xargs env`],
+    ["deny", `printf 'git%5s --force' push | sh`],
+    ["deny", `printf 'git%*s --force' 5 push | sh`],
+    ["deny", `printf 'x%s' ${"a ".repeat(300)}'; git push --force' | sh`],
+    ["deny", `echo -e 'true \\"; git\\x20push --force' | sh`],
+    ["deny", `echo "git pu'$NOPE'sh --force" | sh`],
+    ["deny", `X='a; git push --force'; sh <<EOF\n$X\nEOF`],
+    ["deny", `sh <<EOF\ngit pu\\\\\nsh --force\nEOF`],
+    ["deny", `echo 'git push --force' | sh /dev//stdin`],
+    ["deny", `D=/dev/stdin; echo 'git push --force' | sh $D`],
+    ["deny", `echo 'git push --force' | sh /proc/$$/fd/0`],
+    ["deny", `cd /dev; echo 'git push --force' | sh ./stdin`],
+    ["deny", `echo 'git push --force' | . /dev/fd/0`],
+    ["deny", `crontab <(echo '0 5 * * 1 git push --force')`],
+    ["deny", `at -f /dev/stdin now <<< 'git push --force'`],
+    ["ask", `{ echo -e 'git push --for\\c'; echo ce; } | sh`],
+    ["ask", `printf 'git push -%x' 15 | sh`],
+    ["ask", `echo "ls $(node gen.mjs)" | sh`],
+    ["ask", `read -r X; echo "ls $X" | sh`],
+    ["ask", `f() { echo "ls $1" | sh; }; f x`],
+    ["ask", `X='ls a'; echo "\${X/a/b}" | sh`],
+    ["ask", `sh <<EOF\nls $(node gen.mjs)\nEOF`],
+    ["allow", `echo "cd $(git rev-parse --show-toplevel) && npm test" | sh`],
+    ["allow", `echo "echo $HOME" | sh`],
     ["ask", `echo Z2l0IHB1c2g= | base64 -d | sh`],
     ["ask", `node gen.mjs | sh`],
     ["ask", `echo "$NOT_KNOWN_HERE" | sh`],
@@ -251,7 +276,10 @@ const CASES = {
     ["allow", `BROWSER=none npm start`],
     ["allow", `git -c user.name=x -c core.pager=cat log`],
     ["allow", `git config --get core.editor`],
+    ["deny", `git -c credential.helper='store; git push --force' fetch`],
+    ["deny", `git config credential.helper 'cache; cat .env'`],
     ["allow", `git config credential.helper osxkeychain`],
+    ["allow", `git config credential.helper 'cache --timeout=3600'`],
   ],
   "a command given to another program is judged": [
     ["deny", `git rebase --exec 'cat .env' HEAD~2`],
@@ -272,6 +300,9 @@ const CASES = {
     ["deny", `gh alias set x '!cat .env'`],
     ["deny", `rtk git push --force`],
     ["deny", `strace sh -c 'git push --force'`],
+    ["deny", `G=git; rtk $G push --force`],
+    ["deny", `rtk git status git push --force`],
+    ["deny", `rtk ${"a ".repeat(200)}git push --force`],
     ["deny", `parallel ::: 'git push --force'`],
     ["allow", `git rebase -x 'npm test' main`],
     ["allow", `git bisect run npm test`],
@@ -655,6 +686,62 @@ test("parser: what a pipe connects, through groups and lines", () => {
   assert.equal(parse("(a; b) <<< x").segments[0].outer.length, 1);
 });
 
+test("heredocs end where the shell ends them", () => {
+  const cases = [
+    // a line that ends in a backslash takes the next one in, so this EOF is text …
+    ["deny", "cat <<EOF\nx \\\nEOF\ncat <<'Z'\nEOF\ngit push --force\nZ"],
+    // … and this one is the delimiter, in two pieces
+    ["deny", "cat <<EOF\nEO\\\nF\ngit push --force\nEOF"],
+    ["allow", "cat <<'EOF'\nEO\\\nF\ngit push --force\nEOF"],
+    ["deny", "cat <<EOF\n$(cat \".env\")\nEOF"],
+    [WIN ? "deny" : "allow", "cat <<EOF\n\\$(cat .env)\nEOF"], // PowerShell does not read the backslash
+    ["deny", "sh <<EOF\ngit push --force \\\n"],
+  ];
+  for (const [want, cmd] of cases) assert.equal(decide(cmd).decision, want, cmd);
+});
+
+test("text handed to a shell is what real shells write", { skip: process.platform === "win32" }, () => {
+  let seed = 21;
+  const rnd = (n) => {
+    seed ^= seed << 13;
+    seed ^= seed >>> 17;
+    seed ^= seed << 5;
+    return (seed >>> 0) % n;
+  };
+  const pick = (list) => list[rnd(list.length)];
+  const text = (n, list) => Array.from({ length: 1 + rnd(n) }, () => pick(list)).join("");
+  const words = (n, make) => Array.from({ length: rnd(n) }, make).join(" ");
+  const quote = (s) => `'${s.replace(/'/g, "'\\''")}'`;
+  const plain = ["a", " ", "git", "\\n", "\\t", "\\x41", "\\x4", "\\101", "\\0101", "\\1", "\\\\", '\\"', "\\'", "\\q", "\\e", "\\u0041", "\\?", '"', "'", "%", "%%", "5", "\\", "\\c", ";", "#"];
+  const conversions = ["%s", "%5s", "%-5s", "%.2s", "%5.1s", "%b", "%c", "%d", "%3d", "%-3d", "%q", "%x", "%i", "%u", "%*s", "%.*s", "%05d", "%+d", "%ld", "%-3b"];
+  const kinds = [
+    () => `echo ${pick(["", "-e ", "-n ", "-ne ", "-n -e ", "-E ", "-x "])}${words(4, () => quote(text(5, plain)))}`,
+    () => `printf ${quote(text(4, [...plain, ...conversions, ...conversions]))} ${words(4, () => quote(text(3, [...plain, "7", "-3"])))}`,
+    () => `printf ${quote(text(3, conversions))} ${words(5, () => pick(["3", "0", "-4", "17", "ab", "''", "010", "'x y'"]))}`,
+    () => `cat <<EOF\n${text(8, [...plain, "$V", "\\$V", "${V}", "$U", "\n", "\\\n"])}.\nEOF`,
+    () => `cat <<'EOF'\n${text(8, [...plain, "$V", "\n"])}\nEOF`,
+    () => `echo "${text(6, ["a", " ", "$V", "\\$V", "${V}", "$U", "'", ";", "%"])}"`,
+  ];
+  const cases = Array.from({ length: 600 }, () => pick(kinds)());
+  const { ctx, pol } = P;
+  const ours = cases.map((c) => inputText(ctx, pol, `V='v1 w'; ${c.replace(/^cat <<\S+/, "$& | sink")}${c.startsWith("cat") ? "" : " | sink"}\n`));
+  assert.ok(ours.filter((o) => !o.unknown).length > 350, "most of it is known");
+  const shells = ["bash", "zsh", "dash", "sh"].filter((s) => spawnSync(s, ["-c", ":"]).status === 0);
+  assert.ok(shells.length);
+  for (const shell of shells) {
+    // each case in a subshell, then its status
+    const script = `V='v1 w'\n${cases.map((c) => `( ${c}\n)\nprintf '\\001%s\\002' "$?"\n`).join("")}`;
+    const real = spawnSync(shell, [], { input: script, encoding: "latin1", maxBuffer: 1 << 26 }).stdout.split("\x02").slice(0, -1).map((x) => x.split("\x01"));
+    assert.equal(real.length, cases.length, shell);
+    // a shell whose echo has no options prints them
+    const bare = (c, x) => (/^echo -[neE]/.test(c) ? x.replace(/^(?:-[neE]+(?: |$))+/m, "").replace(/\n+$/, "") : x);
+    cases.forEach((c, k) => {
+      if (ours[k].unknown || real[k][1] !== "0") return;
+      assert.ok(ours[k].texts.some((t) => bare(c, t) === bare(c, real[k][0])), `${shell}: ${c}\n  wrote ${JSON.stringify(real[k][0])}\n  expected one of ${JSON.stringify(ours[k].texts)}`);
+    });
+  }
+});
+
 test("hostile input is answered in time", () => {
   const long = {
     pipes: `echo a | ${"cat | ".repeat(20000)}sh`,
@@ -662,6 +749,9 @@ test("hostile input is answered in time", () => {
     calls: `python3 -c '${"os.system(".repeat(4000)}'`,
     words: `foo ${"git ".repeat(5000)}`,
     vim: `vim '+${" ".repeat(20000)}'`,
+    joined: `sh <<EOF\n${"a\\\n".repeat(20000)}\nEOF`,
+    escapes: `cat <<EOF\n${"\\".repeat(50001)}\nx\nEOF`,
+    formats: `printf '${"%s".repeat(5000)}' ${"a ".repeat(5000)}| sh`,
     doubling: `X=a; ${"X=$X$X; ".repeat(40)}echo $X | sh`,
   };
   for (const [name, cmd] of Object.entries(long)) {

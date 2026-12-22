@@ -17,8 +17,8 @@ export const RB = "\uE004";
 const BOPEN = "\uE006";
 const BCOMMA = "\uE007";
 const BCLOSE = "\uE008";
-const VAR = "\uE009";
-const VEND = "\uE00A";
+export const VAR = "\uE009";
+export const VEND = "\uE00A";
 const GLOB_MARK = /[\uE001-\uE004]/;
 const ANY_MARK = /[\uE001-\uE00A]/;
 
@@ -26,9 +26,11 @@ const ANY_MARK = /[\uE001-\uE00A]/;
 
 /**
  * Tokens: { t: "w", v, pat, quoted, dyn } | { t: "op", v } | { t: "redir", op, fd, body? }.
- * `tokens.subs` lists the command substitutions found (they run too).
+ * `tokens.subs` lists the command substitutions found (they run too). A word has the ones in it as
+ * `subs`, and `edited` when it changes a value (${X/a/b}). A heredoc that expands has its text as a
+ * word in `text`; with `heredoc`, `src` is such a text.
  */
-export function lex(src) {
+export function lex(src, { heredoc = false } = {}) {
   const s = String(src);
   const tokens = [];
   const subs = [];
@@ -55,6 +57,7 @@ export function lex(src) {
     w.v += raw;
     w.pat += subPattern(inner);
     w.dyn = true;
+    (w.subs ||= []).push(inner);
     subs.push(inner);
   };
 
@@ -95,9 +98,14 @@ export function lex(src) {
         // ${X:-word} / ${X=word}: the value or the word; ${X:+word}: the word or nothing
         const word = lex(op[2]).filter((t) => t.t === "w").map((t) => t.pat).join(" ");
         w.pat += VAR + `${name}|${op[1].endsWith("+") ? "+" : "-"}${alternateId(word)}` + VEND;
-      } else w.pat += UNKNOWN;
+      } else {
+        w.pat += UNKNOWN;
+        if (!/^#\w+$/.test(expr)) w.edited = true;
+      }
       w.dyn = true;
-      subs.push(...lex(expr.slice(name?.length || 0)).subs);
+      const inner = lex(expr.slice(name?.length || 0)).subs;
+      if (inner.length) (w.subs ||= []).push(...inner);
+      subs.push(...inner);
       return close + 1;
     }
     const name = /^[A-Za-z_][A-Za-z0-9_]*/.exec(s.slice(j + 1))?.[0];
@@ -126,8 +134,9 @@ export function lex(src) {
   const readDouble = (j) => {
     word();
     w.quoted = true;
-    while (j < s.length && s[j] !== '"') {
-      if (s[j] === "\\" && '$`"\\\n'.includes(s[j + 1] ?? "")) {
+    const special = heredoc ? "$`\\\n" : '$`"\\\n';
+    while (j < s.length && (heredoc || s[j] !== '"')) {
+      if (s[j] === "\\" && j + 1 < s.length && special.includes(s[j + 1])) {
         if (s[j + 1] !== "\n") lit(s[j + 1]);
         j += 2;
       } else if (s[j] === "$" || s[j] === "`") j = readExpansion(j);
@@ -151,22 +160,35 @@ export function lex(src) {
   const readHeredocs = (j) => {
     for (const h of pending.splice(0)) {
       let body = "";
+      let line = "";
       while (j < s.length) {
         let eol = s.indexOf("\n", j);
         if (eol === -1) eol = s.length;
-        const line = s.slice(j, eol);
+        let slashes = 0;
+        while (eol - slashes > j && s[eol - slashes - 1] === "\\") slashes++;
+        line += s.slice(j, eol);
         j = eol + 1;
+        // a line that ends in a backslash goes on in the next one: only the whole can be the delimiter
+        if (!h.quoted && j < s.length && slashes % 2) {
+          line = line.slice(0, -1);
+          continue;
+        }
         if ((h.tok.strip ? line.replace(/^\t+/, "") : line) === h.delim) break;
         body += line + "\n";
+        line = "";
       }
       h.tok.body = body;
       // an unquoted delimiter expands the body: substitutions in it run
-      if (!h.quoted) subs.push(...lex(`"${body.replace(/["\\]/g, "\\$&")}"`).subs);
+      if (!h.quoted) {
+        const text = lex(body, { heredoc: true });
+        h.tok.text = text[0];
+        subs.push(...text.subs);
+      }
     }
     return j;
   };
 
-  let i = 0;
+  let i = heredoc ? readDouble(0) : 0;
   while (i < s.length) {
     const ch = s[i];
     if (ch === "\n") {
@@ -283,7 +305,7 @@ export function lex(src) {
 }
 
 /** One ANSI-C escape ($'\x63at'): [text, chars consumed after the backslash]. */
-export function ansiEscape(s, k) {
+function ansiEscape(s, k) {
   const c = s[k];
   const simple = { n: "\n", t: "\t", r: "\r", a: "\x07", b: "\b", e: "\x1b", E: "\x1b", f: "\f", v: "\v", "\\": "\\", "'": "'", '"': '"', "?": "?" };
   if (c in simple) return [simple[c], 1];
@@ -390,7 +412,7 @@ export function parse(src) {
     if (t.t === "op") flush(t.v);
     else if (t.t === "redir") {
       const target = toks[i + 1]?.t === "w" ? toks[++i] : null;
-      cur.redirs.push({ op: t.op, fd: t.fd, word: target, body: t.body });
+      cur.redirs.push({ op: t.op, fd: t.fd, word: target, body: t.body, text: t.text });
     } else cur.words.push(t);
   }
   flush(";");

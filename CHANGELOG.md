@@ -108,8 +108,13 @@ projects is `engine/VERSION`; `scaffold --upgrade` reads this file to tell users
   - process calls written out in inline code: `os.system("…")`, `spawn("git", ["push"])`, `` `…` ``;
   - the arguments of a program the policy does not model (`rtk git push`, `strace sh -c …`).
 
-  Text that cannot be known (`base64 -d | sh`, `node gen.mjs | sh`) is asked. A git alias given
+  What `echo`, `printf` and a heredoc write is worked out as bash, zsh and dash do, and checked against
+  them in the tests; where they differ, both readings are judged. Text that cannot be known
+  (`base64 -d | sh`, `echo "ls $(node gen.mjs)" | sh`) is asked. A git alias given
   with `-c alias.x=…` is judged by what it runs, so one that skips hooks is now denied, not asked.
+- Heredocs: a line that ends in a backslash takes the next one in, so a delimiter after it is text. The
+  policy ended the block there, and a command after the real end could be read as text and allowed.
+  Quotes inside `$(…)` in a heredoc hid the file too (`$(cat ".env")`).
 - Programs the policy does not model are asked when given a read- or write-denied file
   (`mytool .env`, `node x.js .env`, `docker run --env-file .env`).
 - `git diff`, `log`, `blame`, `grep`, `add`, `stash` and `hash-object` read the paths they are given
