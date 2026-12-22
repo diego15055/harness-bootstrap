@@ -1,10 +1,9 @@
 import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
+import { WIN, path, homedir, tmpdir, isAbs, isUnder, expandHome, absolute, rootOf } from "./paths.mjs";
 import { matchAny, matchGlob, normalizePath } from "./glob.mjs";
 import { readJson, exists, isGitRepo, listFiles } from "./util.mjs";
 import { lex, parse, analyze, substitute, braceExpand, literal, toAbs, shellGlob, unknownMatcher, walkTree, stripGlobalOptions, hasUnknown, hasGlob, isPattern, isDirectory, asPattern, UNKNOWN } from "./shell.mjs";
-import { fileEffects, scanArgs, patchPaths } from "./effects.mjs";
+import { fileEffects, scanArgs, patchPaths, FILE_URL } from "./effects.mjs";
 import { resolveScope } from "./config.mjs";
 
 // ------------------------------------------------------------------ defaults
@@ -215,14 +214,17 @@ function entries(list, ctx) {
   return out;
 }
 
-const HOME_SECRETS = [".ssh/**", ".aws/**", ".config/gcloud/**", ".azure/**", ".kube/**", ".docker/config.json", ".netrc", ".npmrc", ".pypirc", ".git-credentials", ".gnupg/**", ".config/gh/**"];
+const HOME_SECRETS = [
+  ".ssh/**", ".aws/**", ".config/gcloud/**", ".azure/**", ".kube/**", ".docker/config.json", ".netrc", ".npmrc", ".pypirc", ".git-credentials", ".gnupg/**", ".config/gh/**",
+  ...(WIN ? ["AppData/Roaming/gcloud/**", "AppData/Roaming/gnupg/**", "AppData/Roaming/GitHub CLI/**", "_netrc"] : []),
+];
 
 /**
  * Decide on a filesystem access.
  * @returns {{decision: "allow"|"ask"|"deny", pattern?: string, reason: string}}
  */
 export function decidePath(ctx, policy, inputPath, op, cwd = ctx.root) {
-  const literal = path.resolve(cwd, String(inputPath).replace(/^~(?=$|\/)/, os.homedir()));
+  const literal = absolute(expandHome(inputPath), cwd);
   // Judge both the path as written and where it really points (symlinks, /var → /private/var):
   // a link must not smuggle an edit into a protected path, and an alias of the root is still the root.
   const real = canonical(literal);
@@ -263,14 +265,14 @@ function decideAbs(ctx, policy, abs, op) {
   }
   const outside = relToRoot.startsWith("..") || path.isAbsolute(relToRoot);
   if (outside) {
-    const relHome = normalizePath(path.relative(os.homedir(), abs));
+    const relHome = normalizePath(path.relative(homedir(), abs));
     const inHome = !relHome.startsWith("..") && !path.isAbsolute(relHome);
     if (inHome && matchAny(relHome, HOME_SECRETS)) {
       return { decision: "deny", pattern: `~/${relHome}`, reason: "Credential store outside the project." };
     }
     if (op === "write") {
-      const tmp = [os.tmpdir(), "/tmp", "/private/tmp", "/var/folders"].map((t) => path.resolve(t));
-      if (tmp.some((t) => abs === t || abs.startsWith(t + path.sep))) return { decision: "allow", reason: "" };
+      const tmp = [tmpdir(), realRoot(tmpdir()), "/tmp", "/private/tmp", "/var/folders"].map((t) => path.resolve(t));
+      if (tmp.some((t) => isUnder(abs, t))) return { decision: "allow", reason: "" };
       return { decision: "ask", pattern: abs, reason: "Write outside the project directory." };
     }
     return { decision: "allow", reason: "" };
@@ -334,12 +336,12 @@ const blankWord = (w) => (/\s/.test(w) ? "_" : quoteWord(w));
  */
 export function decideCommand(ctx, policy, command, cwd = ctx.root, depth = 0) {
   if (Array.isArray(command)) command = unwrapShell(command) ?? command.map(quoteWord).join(" ");
-  const text = String(command);
+  const text = WIN ? assignments(String(command)) : String(command);
   const st = {
     ctx,
     policy,
     hits: [],
-    bases: [path.resolve(ctx.root, cwd)],
+    bases: [absolute(cwd, ctx.root)],
     env: new Map(),
     aliases: new Map(),
     ifs: "",
@@ -348,8 +350,45 @@ export function decideCommand(ctx, policy, command, cwd = ctx.root, depth = 0) {
     misc: new Map(),
     work: { segments: 0 }, // shared by the shallow copies made for cd-local bases
   };
+  if (WIN) st.dotglob = true; // cmd and PowerShell wildcards match dotfiles
   judgeScript(st, text, depth);
+  const native = WIN && depth === 0 ? windowsReading(text) : text;
+  if (native !== text) {
+    // the same line as cmd or PowerShell reads it. Which shell runs it is not known, so both
+    // readings count; what this one cannot resolve is not held against a POSIX command line.
+    const alt = { ...st, hits: [], bases: [absolute(cwd, ctx.root)], env: new Map(), aliases: new Map(), ifs: "", work: { segments: 0 } };
+    judgeScript(alt, native, depth);
+    st.hits.push(...alt.hits.filter((h) => !/^shell:computed/.test(h.id)));
+  }
+  if (WIN) for (const m of text.matchAll(/\bfor\s+(?:\/[a-z]\b[^(]*|%%?\w\s+in\s*)\(([^)]*)\)/gi)) judgeInlineScript(st, { text: m[1], lang: "cmd" }, depth);
+  // [IO.File]::ReadAllText(".env"), (New-Object …).OpenRead(".env")
+  if (WIN && /\]::|\bNew-Object\b/i.test(text)) judgeInlineScript(st, { text, lang: "PowerShell" }, depth);
   return finish(st.hits);
+}
+
+/**
+ * PowerShell assignments ($x = "a", $env:X = "a") as shell ones, so the value is followed. Only for
+ * names used in no other way: in a POSIX shell the same text runs whatever $x holds.
+ */
+function assignments(text) {
+  return text.replace(/(^|[;\n{]\s*)\$(?:env:)?(\w+)\s*=\s*(?=["'\w$])(["'$]?)/gi, (m, lead, name, q) => {
+    const posix = process.env[name] !== undefined && !/^\s*\$env:/i.test(m.slice(lead.length));
+    if (posix || new RegExp(`(?<![$\\w:])(?:env|${name})\\s*\\+?=|\\b(?:read|for|printf)\\b[^;\\n]*(?<!\\$)\\b${name}\\b`).test(text)) return m;
+    // a quoted or variable value is data; anything else is a command whose output is assigned
+    return q ? `${lead}${name}=${q}` : lead;
+  });
+}
+
+/**
+ * A command line as cmd and PowerShell read it, spelled for the POSIX lexer: `\` separates path
+ * parts instead of escaping, and %NAME% and $env:NAME are variables.
+ */
+function windowsReading(text) {
+  return text
+    .replace(/\\(?=[\w.~@$%*?[{\\-])/g, "/")
+    .replace(/(?<=[\w.*/])\\(?=["'\s]|$)/g, "/")
+    .replace(/\$\{env:(\w+)\}|\$env:(\w+)|%(\w+)%/gi, (m, a, b, c) => `\${${a || b || c}}`)
+    .replace(/\^(?=[\w.])/g, "");
 }
 
 function finish(hits) {
@@ -374,9 +413,14 @@ function judgeScript(st, text, depth) {
   let prev = null;
   for (const seg of segs) {
     judgeSegment(st, seg, depth, seg.pipedFrom ? prev : null);
-    prev = seg;
+    if (!(seg.pipedFrom && PS_FILTERS.has(seg.words[0]?.v.toLowerCase()))) prev = seg;
   }
 }
+
+// PowerShell pipes file objects: Get-ChildItem -Recurse | Where-Object … | Select-String KEY
+const PS_FILTERS = new Set(["where-object", "where", "sort-object", "select-object"]);
+const PS_LISTERS = new Set(["get-childitem", "gci", "dir", "get-item", "gi", "resolve-path"]);
+const PS_READERS = new Set(["select-string", "sls", "get-content", "gc", "type", "remove-item", "ri", "rm", "del", "copy-item", "move-item", "set-content", "clear-content"]);
 
 const anyFile = (pat, extra = {}) => ({ v: "<piped input>", pat, quoted: false, dyn: true, ...extra });
 
@@ -429,6 +473,16 @@ function judgeSegment(st, seg, depth, piped = null) {
   }
   const a = analyze(seg);
   if (a.xargs && piped) a.xargsInput = pipeInput(piped);
+  if (piped && a.kind === "cmd" && PS_READERS.has(a.cmd.toLowerCase())) {
+    const from = analyze(piped);
+    if (from.kind === "cmd" && PS_LISTERS.has(from.cmd.toLowerCase())) {
+      const s = scanArgs(from.args, { ci: true, roles: new Map(["-filter", "-include", "-exclude", "-depth"].map((n) => [n, { role: "value", arity: 1 }])) });
+      const filters = s.opts.filter((o) => /^-(?:filter|include)$/i.test(o.name)).map((o) => ({ glob: o.vals[0]?.v ?? "*", ci: true }));
+      const roots = s.plain.filter((t) => !/^\/\w/.test(t.v));
+      a.xargs = true;
+      a.xargsInput = (roots.length ? roots : [{ v: ".", pat: "." }]).flatMap((t) => [t, anyFile(`${t.pat}/${UNKNOWN}`, { names: filters })]);
+    }
+  }
   for (const [name, pat] of a.assigns) setVar(st, name, [pat]);
   if (a.kind === "loop") {
     if (a.loopVar) setVar(st, a.loopVar, a.loopValues);
@@ -474,9 +528,27 @@ function judgeSegment(st, seg, depth, piped = null) {
     judgeScript(st, `${st.aliases.get(head.v)} ${rest}`, depth + 1);
     return;
   }
+  if (WIN && /[\uE001\uE002]|\uE003.*\uE004/.test(head.pat)) {
+    // Git Bash resolves /bin and /usr/bin in its own tree, which is not visible here
+    st.hits.push({ decision: "ask", id: "shell:computed-command", reason: `\`${head.v}\` names a program by a pattern. Write the command literally.` });
+  }
+  if (/^(?:iex|invoke-expression)$/i.test(a.cmd) && !a.args.length && piped) {
+    // "cat .env" | iex
+    judgeNested(st, { v: piped.words.map((t) => t.v).join(" ") }, depth);
+    return;
+  }
+  if (/^(?:%|foreach-object)$/i.test(a.cmd)) {
+    // … | ForEach-Object { gc $_ }
+    judgeScript(st, a.args.map((t) => t.v).join(" ").replace(/^.*?\{/s, "").replace(/\}\s*$/, ""), depth + 1);
+    return;
+  }
   switch (a.cmd) {
     case "cd":
     case "pushd":
+    case "chdir":
+    case "set-location":
+    case "sl":
+    case "push-location":
       changeDir(st, a);
       return;
     case "set": {
@@ -656,7 +728,7 @@ function globFields(st, p, base) {
   const matches = shellGlob(toAbs(p, base), { dot: st.dotglob, limit: 20000 });
   if (matches.truncated) return null;
   if (!matches.length) return [p];
-  return p.startsWith("/") ? matches : matches.map((m) => normalizePath(path.relative(base, m)) || ".");
+  return isAbs(p) ? matches : matches.map((m) => normalizePath(path.relative(base, m)) || ".");
 }
 
 /**
@@ -703,8 +775,8 @@ function judgeOperands(st, fx, a) {
 
 /** The harness's own CLI (node harness/bin/harness.mjs …) is part of the policy's trusted base. */
 function isHarnessCli(st, tok) {
-  const bin = path.join(st.ctx.harnessDir || path.join(st.ctx.root, "harness"), "bin") + path.sep;
-  return st.bases.every((b) => b !== UNKNOWN && !tok.dyn && toAbs(tok.pat, b).startsWith(bin));
+  const bin = path.join(st.ctx.harnessDir || path.join(st.ctx.root, "harness"), "bin");
+  return st.bases.every((b) => b !== UNKNOWN && !tok.dyn && isUnder(toAbs(tok.pat, b), bin));
 }
 
 // ------------------------------------------------------------------ resolution
@@ -745,9 +817,10 @@ function resolveDirs(st, toks) {
 
 function changeDir(st, a) {
   const s = scanArgs(a.args);
+  if (WIN) s.plain = s.plain.filter((t) => !/^\/d$/i.test(t.v)); // cd /d D:\\x
   const target = s.plain[0];
   let next;
-  if (!target) next = [os.homedir()];
+  if (!target) next = [homedir()];
   else if (target.v === "-" || /^[+-]\d+$/.test(target.v)) return; // OLDPWD / dir stack: already a candidate
   else {
     next = resolveDirs(st, [target]);
@@ -811,15 +884,17 @@ function truncatedHit(st, dir, op) {
   return { decision: "ask", id: `path:${op}`, reason: `${op} ${rootRel(st, dir)} — it holds more than ${WALK_LIMIT} entries, too many to check for protected files. Narrow the path.` };
 }
 
+const projectRoot = (st) => (WIN ? path.resolve(st.ctx.root) : st.ctx.root);
+
 function isRootOrAbove(st, abs) {
-  const root = st.ctx.root;
-  return abs === root || root.startsWith(abs.endsWith("/") ? abs : abs + "/") || canonical(abs) === realRoot(root);
+  const root = projectRoot(st);
+  return isUnder(root, abs) || canonical(abs) === realRoot(root);
 }
 
 function rootRel(st, abs) {
   const r = path.relative(st.ctx.root, abs);
   if (!r.startsWith("..") && !path.isAbsolute(r)) return normalizePath(r);
-  const h = path.relative(os.homedir(), abs);
+  const h = path.relative(homedir(), abs);
   return !h.startsWith("..") && !path.isAbsolute(h) ? `~/${normalizePath(h)}` : abs;
 }
 
@@ -910,7 +985,7 @@ function treeFilesRaw(st, dir, mode, filter) {
 /** Credential-store files in the home directory (for computed paths that may point there). */
 function homeSecretFiles(st) {
   if (st.misc.has("home")) return st.misc.get("home");
-  const home = os.homedir();
+  const home = homedir();
   const out = [];
   for (const g of HOME_SECRETS) {
     const base = path.join(home, g.replace(/\/\*\*$/, ""));
@@ -930,8 +1005,8 @@ function homeSecretFiles(st) {
 function judgeUncertain(st, absPat, op, ref, tok) {
   const subtree = Boolean(ref.recursive) && ref.recursive !== "probe";
   const { prefix, re } = unknownMatcher(absPat, { subtree });
-  const root = st.ctx.root;
-  const under = (p, d) => p === d || p.startsWith(d === "/" ? "/" : d + "/");
+  const root = projectRoot(st);
+  const under = (p, d) => d === "/" || isUnder(p, d);
   let entries = [];
   let dirs = new Set();
   if (tok.scope === "visible") {
@@ -943,7 +1018,7 @@ function judgeUncertain(st, absPat, op, ref, tok) {
     dirs = e.dirs;
     if (e.truncated) entries.truncated = true;
   }
-  const home = os.homedir();
+  const home = homedir();
   const extra = tok.scope !== "visible" && (under(home, prefix) || under(prefix, home)) ? homeSecretFiles(st) : [];
   const tail = absPat.slice(absPat.lastIndexOf("/") + 1);
   const created = op === "write" && tail && !isPattern(tail) ? [...dirs, root].map((d) => path.join(d, tail)) : [];
@@ -1026,7 +1101,7 @@ export function scriptMentions(code) {
   }
   const out = new Set();
   const add = (x) => {
-    const t = String(x).trim().replace(/^file:\/\/(?:localhost)?/i, "").replace(/^[<>+|&]+\s*/, "");
+    const t = String(x).trim().replace(FILE_URL, "").replace(/^[<>+|&]+\s*/, "");
     if (t.length >= 2 && t.length < 300 && !/^\d+$/.test(t) && !/[\n\0]/.test(t) && !/^[a-z][\w+.-]*:\/\//i.test(t)) out.add(t);
   };
   for (const m of text.matchAll(PATHLIKE)) add(m[1]);
@@ -1081,7 +1156,7 @@ function judgeInlineScript(st, sc, depth) {
  * holding protected files is asked. Writes outside the project are not judged here.
  */
 function judgeMention(st, mention, lang, label = `${lang} code names ${mention}`) {
-  const pat = mention.startsWith("~/") ? os.homedir() + mention.slice(1) : mention;
+  const pat = expandHome(mention);
   for (const base of st.bases) {
     if (base === UNKNOWN) continue;
     const abs = toAbs(asPattern(pat).replace(/[\uE006-\uE008]/g, (c) => ({ "\uE006": "{", "\uE007": ",", "\uE008": "}" })[c]), base);
@@ -1158,9 +1233,9 @@ function judgePatches(st, fx) {
  * @param search {{ root?: string, include?: string[], exclude?: string[], content: boolean }}
  */
 export function decideSearch(ctx, policy, search, cwd = ctx.root) {
-  const st = { ctx, policy, hits: [], walkCache: new Map(), misc: new Map(), bases: [cwd] };
+  const st = { ctx, policy, hits: [], walkCache: new Map(), misc: new Map(), bases: [absolute(cwd, ctx.root)] };
   const label = search.root || ".";
-  const rootAbs = path.resolve(cwd, String(search.root || ".").replace(/^~(?=$|\/)/, os.homedir()));
+  const rootAbs = absolute(expandHome(search.root || "."), cwd);
   const r = decidePath(ctx, policy, rootAbs, "read", "/");
   if (r.decision !== "allow" || !search.content || !isDirectory(rootAbs)) return r;
   const include = (search.include || []).filter(Boolean);
@@ -1186,21 +1261,21 @@ function splitGlobList(g) {
 
 /** Read tools given glob patterns (read_many_files paths/include): every match is read. */
 export function decideReadGlobs(ctx, policy, patterns, cwd = ctx.root) {
-  const st = { ctx, policy, hits: [], walkCache: new Map(), misc: new Map(), bases: [cwd] };
+  const st = { ctx, policy, hits: [], walkCache: new Map(), misc: new Map(), bases: [absolute(cwd, ctx.root)] };
   for (const raw of patterns) {
     // the walk starts at the pattern's literal directory: ~/.ssh/id*, /etc/*, ../other/**
-    const text = normalizePath(String(raw).replace(/^~(?=$|\/)/, os.homedir()));
-    const abs = normalizePath(path.isAbsolute(text) ? text : path.join(path.resolve(cwd), text));
-    const parts = abs.split("/");
+    const abs = absolute(WIN ? expandHome(raw) : normalizePath(expandHome(raw)), cwd);
+    const root = rootOf(abs);
+    const parts = abs.slice(root.length).split("/");
     const k = parts.findIndex((c) => /[*?[{]/.test(c));
-    const prefix = k <= 0 ? abs : parts.slice(0, k).join("/") || "/";
-    const g = k <= 0 ? "" : parts.slice(k).join("/");
+    const prefix = k === -1 ? abs : k === 0 ? root : root + parts.slice(0, k).join("/");
+    const g = k === -1 ? "" : parts.slice(k).join("/");
     const self = decidePath(ctx, policy, prefix, "read", "/");
     if (self.decision !== "allow") return { decision: self.decision, reason: `${raw}: ${self.reason}` };
     if (!isDirectory(prefix)) continue;
     const entries = walk(st, prefix);
-    const outside = !(prefix + "/").startsWith(path.resolve(cwd) + "/");
-    const files = [...entries.filter((f) => !entries.dirs.has(f)), ...(outside ? homeSecretFiles(st).filter((f) => f.startsWith(prefix + "/")) : [])];
+    const outside = !isUnder(prefix, absolute(cwd, ctx.root));
+    const files = [...entries.filter((f) => !entries.dirs.has(f)), ...(outside ? homeSecretFiles(st).filter((f) => isUnder(f, prefix)) : [])];
     const bare = !String(raw).includes("/");
     const worst = worstIn(st, files, "read", (f) => {
       const rel = normalizePath(path.relative(prefix, f));

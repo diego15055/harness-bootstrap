@@ -23,6 +23,20 @@ projects is `engine/VERSION`; `scaffold --upgrade` reads this file to tell users
 
 ### Security
 
+- **Windows: the command policy did not protect the project.** It built POSIX paths, so `D:\repo\.env`
+  was judged as a path outside the project: `cat .env` was allowed and writes to the engine were at
+  most asked. File tools and guards were not affected. Paths now follow the platform
+  (`engine/lib/paths.mjs`), and on Windows the policy also reads:
+  - every spelling of a path: `C:\x`, `C:/x`, `/c/x`, `/cygdrive/c/x`, `/mnt/c/x`, `\\?\C:\x`,
+    `\\localhost\C$\x`, any letter case, and `.env.` or `.env::$DATA`;
+  - each line both as a POSIX shell and as cmd/PowerShell would, keeping the stricter answer;
+  - `git.exe` and other extensions, `cmd /c`, `start`, `/s /q` switches, `robocopy`, `xcopy`,
+    `findstr`, `for /f`, `%VAR%` and `$env:VAR`.
+
+  **Windows users of 1.0.0 should run `scaffold --upgrade`.**
+- PowerShell, on every platform: `Select-String KEY file`, `-Command` followed by several words or a
+  `{ block }`, `powershell "…"`, `Invoke-Expression`, and `Get-ChildItem | Select-String` or
+  `ForEach-Object` are judged by the files they reach. So is code run by the `py` launcher.
 - **Command policy judges effects, not spelling.** A new shell model (`engine/lib/shell.mjs`) and
   effect table (`engine/lib/effects.mjs`) replace the tokenizer. Fixes policy bypasses found in
   review:

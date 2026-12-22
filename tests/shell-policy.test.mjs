@@ -221,7 +221,7 @@ const CASES = {
   "second review: words that move arguments or pick the program": [
     ["deny", "cat $\".env\""],
     ["deny", "{cat,.env}"],
-    ["deny", "/bin/ca? .env"],
+    [process.platform === "win32" ? "ask" : "deny", "/bin/ca? .env"], // Git Bash's /bin is not a real folder
     ["deny", "grep {KEY,.env}"],
     ["deny", "X=\"KEY .env\"; grep $X"],
     ["deny", "X=\"-rf harness\"; rm $X"],
@@ -339,13 +339,14 @@ test("a glob with more matches than are listed is not treated as complete", () =
 test("read globs outside the project are walked from their own directory", () => {
   const home = tmpDir("hb-home-");
   write(home, { ".ssh/id_rsa": "k\n", ".ssh/known_hosts": "h\n" });
-  const saved = process.env.HOME;
-  process.env.HOME = home;
+  const name = process.platform === "win32" ? "USERPROFILE" : "HOME";
+  const saved = process.env[name];
+  process.env[name] = home;
   try {
     assert.equal(decideReadGlobs(P.ctx, P.pol, ["~/.ssh/id*"], P.root).decision, "deny");
     assert.equal(decideReadGlobs(P.ctx, P.pol, [`${home}/.ssh/*`], P.root).decision, "deny");
   } finally {
-    process.env.HOME = saved;
+    process.env[name] = saved;
   }
   assert.equal(decideReadGlobs(P.ctx, P.pol, ["src/*.ts"], P.root).decision, "allow");
 });

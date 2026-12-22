@@ -38,6 +38,8 @@ reports within 5 business days and to agree on a disclosure date with you.
   directory), and commands run in containers or on other hosts. Protected files named on the line
   are in scope even for programs the policy does not model: those are asked. In scope: any spelling of a command line, path or option that makes the
   policy misjudge what the line itself names, as listed above.
+- PowerShell and cmd syntax beyond common cmdlets, aliases and builtins is modeled on a best-effort
+  basis. Reports are welcome, as normal issues unless they show an everyday command being misjudged.
 - Findings in third-party agents themselves (report those to their vendors).
 - Missing rules for a technology the packs do not claim to cover (open a normal issue).
 

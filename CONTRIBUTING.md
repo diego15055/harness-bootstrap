@@ -13,7 +13,9 @@ npm run eval     # every core guard against its fixtures
 ```
 
 CI (`.github/workflows/ci.yml`) runs both commands on Linux with every supported Node.js line and on
-macOS. The `ci` job must pass. Windows also runs, but does not block yet.
+macOS. The `ci` job must pass. Windows also runs, but does not block yet. To check policy changes
+against Windows paths from any system, `tests/windows.test.mjs` reruns the policy suites under a simulated
+Windows (`tests/win32-sim.mjs`, Node.js 22.15 or newer).
 
 End-to-end tests scaffold throwaway repositories in the OS temp directory; they never touch this one.
 
