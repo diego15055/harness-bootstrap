@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { WIN, path, homedir, tmpdir, isAbs, isUnder, expandHome, absolute, rootOf, gitBashAbs } from "./paths.mjs";
 import { matchAny, matchGlob, normalizePath } from "./glob.mjs";
 import { readJson, exists, isGitRepo, listFiles } from "./util.mjs";
-import { lex, parse, analyze, commandName, substitute, braceExpand, literal, toAbs, shellGlob, unknownMatcher, walkTree, stripGlobalOptions, hasUnknown, hasGlob, isPattern, isDirectory, asPattern, alternateWord, UNKNOWN, VAR, VEND } from "./shell.mjs";
+import { lex, parse, analyze, commandName, substitute, braceExpand, literal, toAbs, shellGlob, unknownMatcher, walkTree, stripGlobalOptions, hasUnknown, hasGlob, isPattern, isDirectory, asPattern, alternateWord, hasSubcommands, UNKNOWN, VAR, VEND } from "./shell.mjs";
 import { fileEffects, scanArgs, patchPaths, interpreterOf, FILE_URL, SHELLS } from "./effects.mjs";
 import { commandsInCode, cut, envCommand, settingCommand, settingsList } from "./indirect.mjs";
 import { resolveScope } from "./config.mjs";
@@ -377,7 +377,9 @@ function newState(ctx, policy, text, cwd = ctx.root) {
     traps: [],
     functions: new Set(),
     computed: new Set(), // variables that hold what only the run decides
-    references: new Map(), // declare -n: the variable another name stands for
+    commands: new Set(), // variables just set that hold a command (GIT_EDITOR)
+    judged: new Set(), // their values that were judged
+    repeated: false, // inside a loop or a function
     held: null, // what `exec <…` connected to the input of every later command
     misc: new Map(),
     work: { segments: 0 }, // shared by the shallow copies made for cd-local bases
@@ -393,8 +395,8 @@ export function decideCommand(ctx, policy, command, cwd = ctx.root, depth = 0) {
     return decideLine(ctx, policy, command, cwd, depth);
   } catch (err) {
     if (!(err instanceof RangeError)) throw err;
-    // nested deeper than the parser can follow
-    return finish([{ decision: "ask", id: "shell:too-complex", reason: "This command line is nested too deeply to check. Split it into simpler commands." }]);
+    // nested deeper than the parser can follow, thousands of levels: nothing a person writes
+    return finish([{ decision: "deny", id: "shell:too-complex", reason: "This command line is nested too deeply to check. Split it into simpler commands." }]);
   }
 }
 
@@ -468,7 +470,11 @@ function judgeScript(st, text, depth, input = null) {
   for (const sub of subs) judgeScript(st, sub, depth + 1);
   let prev = null;
   for (const seg of segs) {
+    const { repeated } = st;
+    st.repeated ||= seg.repeated;
     judgeSegment(st, seg, depth, seg.pipedFrom ? prev : null, input);
+    st.repeated = repeated;
+    judgeCommandVars(st, depth);
     if (!(seg.pipedFrom && PS_FILTERS.has(seg.words[0]?.v.toLowerCase()))) prev = seg;
   }
 }
@@ -530,7 +536,7 @@ function sequence(parts, unknown = null) {
 
 // Commands whose output is a name, a number or a date: it can stand in a command line.
 const PLAIN_OUTPUT = /^\s*(?:pwd|date|nproc|whoami|hostname|uname(?: -\w+)?|mktemp(?: -d)?|id -[ug]n?|git rev-parse (?:--show-toplevel|(?:--short )?HEAD))\s*$/;
-const VARIABLES = new RegExp(`${VAR}([^|${VEND}]*)(?:\\|[-+](\\d+))?${VEND}`, "g");
+const VARIABLES = new RegExp(`${VAR}([^|${VEND}]*)(?:\\|([-+])(\\d+))?${VEND}`, "g");
 
 /**
  * Whether part of a word is decided at run time by something of this line: the output of a command,
@@ -542,11 +548,20 @@ function isComputed(st, tok) {
   return namesComputed(st, tok.pat);
 }
 
-/** The same for the variables a value names, and for the values of those. */
-function namesComputed(st, pat, depth = 0) {
-  const computed = (p) => hasUnknown(p) || namesComputed(st, p, depth + 1);
-  return depth > 4 || [...pat.matchAll(VARIABLES)].some(([, name, word]) =>
-    st.computed.has(name) || (word && computed(alternateWord(word) ?? UNKNOWN)) || (/^[\d@*]$/.test(name) && (st.env.get(name) ?? [UNKNOWN]).some(computed)));
+/** The same for the variables a value names, and for the values of those. `seen`: true while a name is being followed. */
+function namesComputed(st, pat, seen = new Map()) {
+  return [...pat.matchAll(VARIABLES)].some(([, name, , word]) => {
+    if (word && hasUnknown(alternateWord(word) ?? UNKNOWN)) return true;
+    if (word && namesComputed(st, alternateWord(word), seen)) return true;
+    if (st.computed.has(name)) return true;
+    const given = /^[\d@*]$/.test(name);
+    if (given && (st.env.get(name) ?? [UNKNOWN]).some(hasUnknown)) return true;
+    if (seen.has(name)) return seen.get(name); // a variable that depends on itself has no end
+    seen.set(name, true);
+    const found = (st.env.get(name) ?? []).some((v) => namesComputed(st, v, seen));
+    seen.set(name, false);
+    return found;
+  });
 }
 
 /**
@@ -732,7 +747,7 @@ function scriptOutput(st, script) {
 export function inputText(ctx, policy, line) {
   const st = newState(ctx, policy, line);
   const { segments } = parse(line);
-  for (const seg of segments) for (const x of analyze(seg).assigns) assign(st, x);
+  for (const seg of segments) setVars(st, seg, analyze(seg), 0);
   return stdinOf(st, segments.at(-1), null);
 }
 
@@ -808,28 +823,83 @@ function ruleHit(st, rule) {
   st.hits.push({ decision: rule.kind, id: rule.id, reason: rule.reason || rule.id });
 }
 
-function setVar(st, name, pats, computed = pats.some((p) => hasUnknown(p) || namesComputed(st, p))) {
-  if (st.references.has(name)) name = st.references.get(name);
-  const cur = st.env.get(name) || [];
+const MAX_VALUES = 16;
+const MAX_VALUE = 100_000; // characters
+const isUnknownValue = (st, p) => hasUnknown(p) || namesComputed(st, p);
+
+/** Give a variable these values. Every way to set one comes through here. */
+function setVar(st, name, pats, { computed = pats.some((p) => isUnknownValue(st, p)), replace = false } = {}) {
   // union: an earlier value may still be the live one (if/else, subshells), so keep both
-  const all = [...new Set([...cur, ...pats])];
+  const all = [...new Set([...(replace ? [] : st.env.get(name) || []), ...pats])];
+  const many = all.length > MAX_VALUES;
   // too many possible values to follow: the value is unknown (never drop one silently)
-  st.env.set(name, all.length > 16 ? [UNKNOWN] : all);
-  if (computed || all.length > 16) st.computed.add(name);
+  st.env.set(name, many ? [UNKNOWN] : all);
+  if (computed || many) st.computed.add(name);
   if (name === "IFS") for (const p of pats) st.ifs += p.replace(/[\uE000-\uF8FF]/g, "");
+  if (/^GIT_CONFIG_/.test(name) || envCommand(name, { v: "x", pat: "x" })) st.commands.add(name);
 }
 
-function assign(st, [name, pat, tok, added, reference]) {
-  if (reference) {
-    // declare -n Y=X: what is written to Y goes to X
-    if (/^[A-Za-z_]\w*$/.test(pat) && pat !== name) {
-      st.env.set(name, [`${VAR}${pat}${VEND}`]);
-      st.references.set(name, st.references.get(pat) ?? pat);
-    } else st.hits.push({ decision: "ask", id: "shell:computed-command", reason: `\`${name}\` refers to a variable that is only known at run time. Name it literally.` });
-    return;
+/** A value with what will change put in now: the variable itself (X="$X b") and the positional parameters. */
+function settle(st, name, pat) {
+  let out = [""];
+  let last = 0;
+  const add = (vals) => {
+    out = out.length * vals.length > MAX_VALUES ? [UNKNOWN] : out.flatMap((a) => vals.map((v) => a + v));
+    if (out.some((v) => v.length > MAX_VALUE)) out = [UNKNOWN]; // X=$X$X over and over
+  };
+  for (const m of pat.matchAll(VARIABLES)) {
+    const [all, ref, sign, word] = m;
+    const own = ref === name;
+    if (!own && !/^[\d@*]$/.test(ref)) continue;
+    let vals = st.env.get(ref) ?? [own ? process.env[name] ?? "" : UNKNOWN];
+    if (word) vals = [...(sign === "+" ? [""] : vals), alternateWord(word) ?? UNKNOWN];
+    add([pat.slice(last, m.index)]);
+    add(vals);
+    last = m.index + all.length;
   }
-  const before = added && (st.env.get(st.references.get(name) ?? name) ?? [process.env[name] ?? ""]);
-  setVar(st, name, before ? before.map((v) => v + pat) : [pat], isComputed(st, tok));
+  add([pat.slice(last)]);
+  return out;
+}
+
+function assign(st, seg, [name, pat, tok, added], depth) {
+  if (tok.array) {
+    const items = tok.array.map((t) => t.pat.replace(/^\[[^\]]*\]=/, ""));
+    return setVar(st, name, items.length ? items : [""], { computed: tok.array.some((t) => isComputed(st, t)) });
+  }
+  const value = added ? `${VAR}${name}${VEND}${pat}` : pat;
+  const values = settle(st, name, value);
+  const onItself = [...value.matchAll(VARIABLES)].some((m) => m[1] === name);
+  const computed = isComputed(st, tok) || (added && st.computed.has(name));
+  // in a loop or a function it grows by as many pieces as it runs
+  if (onItself && st.repeated) return setVar(st, name, [...values, UNKNOWN], { computed: true });
+  setVar(st, name, values, { computed, replace: onItself && seg.sure && depth === 0 });
+}
+
+const askHidden = (st, cmd) => st.hits.push({ decision: "ask", id: "shell:computed-command", reason: `\`${cmd}\` sets a variable that is only known at run time. Name it literally.` });
+
+/** The variable a word names (X, X[0]). One that only the run decides is asked: what it sets would be lost. */
+function variableIn(st, tok, cmd) {
+  const name = /^([A-Za-z_]\w*)(?:\[[^]*\])?$/.exec(tok?.v ?? "")?.[1];
+  if (!name && tok) askHidden(st, cmd);
+  return name;
+}
+
+/** The variables a segment sets by itself: X=…, export, ${X:=…}, env X=…. */
+function setVars(st, seg, a, depth) {
+  for (const t of [...seg.words, ...seg.redirs.flatMap((r) => [r.word, r.text])]) {
+    for (const [name, pat] of t?.defaults || []) setVar(st, name, settle(st, name, pat));
+  }
+  for (const x of a.assigns) assign(st, seg, x, depth);
+  for (const [name, tok] of a.sets) setVar(st, name, settle(st, name, tok.pat), { computed: isComputed(st, tok) });
+  if (a.reference) askHidden(st, "declare -n");
+  for (const tok of a.named) {
+    // export "$X=…"
+    for (const alt of expandWord(st, tok, st.bases[0], { split: !tok.quoted })) {
+      const [, name, value] = /^([A-Za-z_]\w*)(?:\+?=([^]*))?$/.exec(alt) || [];
+      if (!name) askHidden(st, "export");
+      else if (value !== undefined) setVar(st, name, [value]);
+    }
+  }
 }
 
 function judgeSegment(st, seg, depth, piped = null, input = null) {
@@ -853,13 +923,7 @@ function judgeSegment(st, seg, depth, piped = null, input = null) {
       a.xargsInput = (roots.length ? roots : [{ v: ".", pat: "." }]).flatMap((t) => [t, anyFile(`${t.pat}/${UNKNOWN}`, { names: filters })]);
     }
   }
-  if (!seg.expanded) {
-    // ${X:=word} sets X, wherever it stands
-    for (const t of [...seg.words, ...seg.redirs.flatMap((r) => [r.word, r.text])]) for (const [name, pat] of t?.defaults || []) setVar(st, name, [pat]);
-    for (const x of a.assigns) assign(st, x);
-    for (const [name, tok] of a.sets) setVar(st, name, [tok.pat], isComputed(st, tok));
-  }
-  if (!seg.expanded) judgeVariables(st, [...a.assigns.map(([n, , tok]) => [n, tok]), ...a.sets], depth);
+  if (!seg.expanded) setVars(st, seg, a, depth);
   if (a.kind === "loop") {
     if (a.loopVar) setVar(st, a.loopVar, a.loopValues);
     return;
@@ -884,6 +948,13 @@ function judgeSegment(st, seg, depth, piped = null, input = null) {
   // a flag cluster whose last letter takes the next word (sudo -Xu x cmd): the word may instead be
   // the command, if an earlier letter took the rest of the cluster; judge that reading too
   for (const words of a.alts || []) judgeSegment(st, { words, redirs: [], expanded: seg.expanded, from: seg.from }, depth + 1, piped, input);
+  // git $X, kubectl $X: what it does is in a word that only the run decides
+  if (!seg.expanded && hasSubcommands(a.cmd)) {
+    const sub = stripGlobalOptions(a.cmd, a.args.map((t, i) => (t.dyn ? `\0${i}` : t.v)))[0];
+    if (sub?.startsWith("\0") && isComputed(st, a.args[Number(sub.slice(1))])) {
+      st.hits.push({ decision: "ask", id: "shell:computed-command", reason: `\`${a.cmd}\` is given a subcommand that is only known at run time. Write it literally.` });
+    }
+  }
   if (!seg.expanded) {
     // braces, field splitting and globs can add words, which moves every later argument
     // (grep {KEY,.env} is grep KEY .env); and a pattern in the command name picks the program
@@ -964,14 +1035,13 @@ function judgeSegment(st, seg, depth, piped = null, input = null) {
       const at = a.args[k];
       if (!at || !/^-v/.test(at.v)) break;
       const target = at.v === "-v" ? a.args[k + 1] : cut(at, 2);
-      const name = /^\w+/.exec(target?.v || "")?.[0];
+      const name = variableIn(st, target, `${a.cmd} -v`);
       const { texts, unknown } = printed(st, a.cmd, a.args.slice(at.v === "-v" ? k + 2 : k + 1));
       if (name) setVar(st, name, unknown || a.cmd === "print" ? [...texts, UNKNOWN] : texts);
-      else st.hits.push({ decision: "ask", id: "shell:computed-command", reason: `\`${a.cmd} -v\` sets a variable that is only known at run time. Name it literally.` });
       break;
     }
     case "getopts":
-      for (const n of [a.args[1]?.v, "OPTARG"]) if (n) setVar(st, n, [UNKNOWN]);
+      for (const n of [variableIn(st, a.args[1], a.cmd), "OPTARG"]) if (n) setVar(st, n, [UNKNOWN]);
       break;
     case "trap": {
       // runs when the script ends or is stopped: judged then, with the variables set by that time
@@ -982,9 +1052,12 @@ function judgeSegment(st, seg, depth, piped = null, input = null) {
     case "read":
     case "mapfile":
     case "readarray": {
-      const s = scanArgs(a.args, { roles: new Map(["-p", "-d", "-n", "-N", "-t", "-u", "-C", "-c", "-O", "-s"].map((n) => [n, { role: "value", arity: 1 }]).concat([["-a", { role: "var", arity: 1 }]])) });
-      const names = [...s.plain.map((t) => t.v), ...s.opts.filter((o) => o.role === "var").map((o) => o.vals[0]?.v)].filter(Boolean);
-      for (const n of names.length ? names : [a.cmd === "read" ? "REPLY" : "MAPFILE"]) setVar(st, n, [UNKNOWN]);
+      const s = scanArgs(a.args, { roles: new Map((a.cmd === "read" ? ["-p", "-d", "-n", "-N", "-t", "-u", "-i"] : ["-d", "-n", "-O", "-s", "-u", "-C", "-c"]).map((n) => [n, { role: "value", arity: 1 }]).concat([["-a", { role: "var", arity: 1 }]])) });
+      const names = [...s.plain, ...s.opts.filter((o) => o.role === "var").map((o) => o.vals[0])].filter(Boolean);
+      for (const t of names.length ? names : [{ v: a.cmd === "read" ? "REPLY" : "MAPFILE" }]) {
+        const n = variableIn(st, t, a.cmd);
+        if (n) setVar(st, n, [UNKNOWN]);
+      }
       return;
     }
   }
@@ -1058,20 +1131,31 @@ function judgeRedirect(st, r) {
   }
 }
 
-/** Variables that name a command for the programs that read them: GIT_EDITOR='…', GIT_CONFIG_VALUE_0='…'. */
-function judgeVariables(st, vars, depth) {
-  for (const [name, tok] of vars) {
-    const command = envCommand(name, tok);
-    if (command?.v) judgeNested(st, command, depth);
-    if (name === "GIT_CONFIG_PARAMETERS") for (const t of settingsList(tok)) if (t?.v) judgeNested(st, t, depth);
+/** A value as a word: as it would be written, and as a pattern. */
+const valueWord = (pat) => ({ v: literal(pat.replace(VARIABLES, (_, name) => `\${${name}}`)), pat, quoted: true, dyn: pat.includes(VAR) });
+
+/** Variables that hold a command for the programs that read them: GIT_EDITOR='…', GIT_CONFIG_VALUE_0='…'. */
+function judgeCommandVars(st, depth) {
+  if (!st.commands.size) return;
+  const names = [...st.commands];
+  st.commands.clear();
+  const judge = (name, tok) => {
+    if (!tok?.v || st.judged.has(`${name}\0${tok.pat}`)) return;
+    st.judged.add(`${name}\0${tok.pat}`);
+    judgeNested(st, tok, depth);
+  };
+  for (const name of names) {
     const n = /^GIT_CONFIG_(?:KEY|VALUE)_(\d+)$/.exec(name)?.[1];
-    if (n === undefined) continue;
-    // the key and the value are two variables, in any order
-    st.misc.set(name, tok);
-    const key = st.misc.get(`GIT_CONFIG_KEY_${n}`);
-    const value = st.misc.get(`GIT_CONFIG_VALUE_${n}`);
-    const setting = key && value && settingCommand(key.v, value);
-    if (setting?.v) judgeNested(st, setting, depth);
+    const values = st.env.get(n === undefined ? name : `GIT_CONFIG_VALUE_${n}`) || [];
+    const keys = n === undefined ? [] : st.env.get(`GIT_CONFIG_KEY_${n}`) || [];
+    if (name !== "GIT_CONFIG_COUNT" && (n === undefined || (keys.length && values.length)) && [...values, ...keys].some((v) => isUnknownValue(st, v))) {
+      st.hits.push({ decision: "ask", id: "shell:computed-command", reason: `\`${name}\` holds a command that is only known at run time. Write it literally.` });
+    }
+    for (const value of values.filter((v) => !hasUnknown(v)).map(valueWord)) {
+      judge(name, envCommand(name, value));
+      if (name === "GIT_CONFIG_PARAMETERS") for (const text of wordTexts(st, value).texts) for (const t of settingsList({ ...value, v: text })) judge(name, t);
+      for (const key of keys) judge(name, settingCommand(literal(key), value));
+    }
   }
 }
 
@@ -1157,7 +1241,8 @@ function wordFields(st, tok, base) {
     if (next.length > 16) return null;
     combos = next;
   }
-  return combos.map((fields) => fields.map((p) => ({ v: literal(p), pat: p, quoted: true, dyn: hasUnknown(p) })));
+  const variable = tok.pat.includes(VAR);
+  return combos.map((fields) => fields.map((p) => ({ v: literal(p), pat: p, quoted: true, dyn: hasUnknown(p), variable })));
 }
 
 function globFields(st, p, base) {
@@ -1188,7 +1273,7 @@ function judgeOperands(st, fx, a) {
         if (hasUnknown(alt)) {
           // a variable whose value is unknown (unset, read, too many values) may name anything;
           // command output ($(…), `…`) is not followed: kill $(lsof -t …) stays quiet
-          if (tok.pat.includes("\uE009")) judgeUncertain(st, toAbs(alt, base), "read", {}, tok);
+          if (tok.variable || tok.pat.includes(VAR)) judgeUncertain(st, toAbs(alt, base), "read", {}, tok);
           continue;
         }
         const abs = toAbs(alt, base);

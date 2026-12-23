@@ -112,10 +112,14 @@ projects is `engine/VERSION`; `scaffold --upgrade` reads this file to tell users
   them in the tests; where they differ, both readings are judged. Text that cannot be known
   (`base64 -d | sh`, `echo "ls $(node gen.mjs)" | sh`) is asked. A git alias given
   with `-c alias.x=…` is judged by what it runs, so one that skips hooks is now denied, not asked.
-- A command nested thousands of levels deep (`${X:-${X:-…}}`) made the policy fail, which the `mvp` tier
-  lets through. It is now asked.
-- A variable is followed however it is set: `X+=…`, `printf -v X`, `${X:=…}`, `declare -n`, `env X=…` and
-  `getopts`, besides `X=…` and `read`. `X=.e; X+=nv; cat $X` read `.env`.
+- Nested expansions (`${X:-${X:-…}}`) were read twice per level: about 20 levels hung the policy, and
+  thousands made it fail, which the `mvp` tier lets through. Each level is now read once, and a command
+  nested too deeply to check is denied.
+- A variable is followed however it is set: `X+=…`, `X=(…)`, `printf -v X`, `${X:=…}`, `export "$K=…"`,
+  `env X=…` and `getopts`, besides `X=…` and `read`. `X=.e; X+=nv; cat $X` read `.env`. This also holds
+  for variables that contain a command (`GIT_EDITOR`). A value that only the run decides is asked: one
+  built in a loop or a function, a name held in another variable, `declare -n`, and the subcommand in
+  `git $X`.
 - Heredocs: a line that ends in a backslash takes the next one in, so a delimiter after it is text. The
   policy ended the block there, and a command after the real end could be read as text and allowed.
   Quotes inside `$(…)` in a heredoc hid the file too (`$(cat ".env")`).

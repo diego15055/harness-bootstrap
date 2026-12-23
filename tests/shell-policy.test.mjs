@@ -276,7 +276,7 @@ const CASES = {
     ["deny", `: \${X:=.env}; cat $X`],
     ["deny", `: \${X:=\${Y:='a; git push --force'}}; echo "ls $Y" | sh`],
     ["deny", `cat <<EOF\n\${X:=.env}\nEOF\ncat $X`],
-    ["deny", `declare -n Y=X; Y=.env; cat $X`],
+    ["ask", `declare -n Y=X; Y=.env; cat $X`],
     ["deny", `env X=.env sh -c 'cat $X'`],
     ["ask", `N=X; printf -v "$N" .env; cat $X`],
     ["ask", `N=X; declare -n Y=$N; Y=.env; cat $X`],
@@ -786,8 +786,8 @@ test("hostile input is answered in time", () => {
     formats: `printf '${"%s".repeat(5000)}' ${"a ".repeat(5000)}| sh`,
     doubling: `X=a; ${"X=$X$X; ".repeat(40)}echo $X | sh`,
   };
-  // the parser runs out of stack: asked, never an error
-  assert.equal(decide(`echo ${"${X:-".repeat(20000)}a${"}".repeat(20000)}; git push --force`).decision, "ask");
+  // the parser runs out of stack: denied, never an error
+  assert.equal(decide(`echo ${"${X:-".repeat(20000)}a${"}".repeat(20000)}; git push --force`).decision, "deny");
   for (const [name, cmd] of Object.entries(long)) {
     const t = Date.now();
     decide(cmd);
