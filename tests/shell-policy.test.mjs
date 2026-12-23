@@ -241,6 +241,13 @@ const CASES = {
     ["ask", `f() { echo "ls $1" | sh; }; f x`],
     ["ask", `X='ls a'; echo "\${X/a/b}" | sh`],
     ["ask", `sh <<EOF\nls $(node gen.mjs)\nEOF`],
+    ["ask", `X=$(node gen.mjs); for Y in $X; do echo "ls $Y" | sh; done`],
+    ["ask", `X=$(node gen.mjs); set -- "$X"; Y=$1; echo "ls $Y" | sh`],
+    ["ask", `X=$(node gen.mjs); echo "ls \${NOPE:-$X}" | sh`],
+    ["ask", `X=$(node gen.mjs); sh -c 'echo "ls $1" | sh' _ "$X"`],
+    ["ask", `getopts a X; echo "ls $X" | sh`],
+    ["allow", `for i in 1 2; do echo "echo $i" | sh; done`],
+    ["allow", `D=$(date); echo "echo $D" | sh`],
     ["allow", `echo "cd $(git rev-parse --show-toplevel) && npm test" | sh`],
     ["allow", `echo "echo $HOME" | sh`],
     ["ask", `echo Z2l0IHB1c2g= | base64 -d | sh`],
@@ -258,6 +265,25 @@ const CASES = {
     ["allow", `diff <(ls src) <(ls docs)`],
     ["allow", `exec > >(tee log.txt) 2>&1`],
     ["allow", `while read -r l; do echo "$l"; done < docs/x.md`],
+  ],
+  "every way to set a variable counts": [
+    ["deny", `X=.e; X+=nv; cat $X`],
+    ["deny", `export X=.e; export X+=nv; cat $X`],
+    ["deny", `X='git pu'; X+='sh --force'; $X`],
+    ["deny", `X='a; git pu'; X+='sh --force'; echo "ls $X" | sh`],
+    ["deny", `printf -v X .env; cat $X`],
+    ["deny", `printf -vX '%s' 'a; git push --force'; echo "ls $X" | sh`],
+    ["deny", `: \${X:=.env}; cat $X`],
+    ["deny", `: \${X:=\${Y:='a; git push --force'}}; echo "ls $Y" | sh`],
+    ["deny", `cat <<EOF\n\${X:=.env}\nEOF\ncat $X`],
+    ["deny", `declare -n Y=X; Y=.env; cat $X`],
+    ["deny", `env X=.env sh -c 'cat $X'`],
+    ["ask", `N=X; printf -v "$N" .env; cat $X`],
+    ["ask", `N=X; declare -n Y=$N; Y=.env; cat $X`],
+    ["allow", `X=docs/; X+=x.md; cat $X`],
+    ["allow", `A=-v; A+=' -x'; npm test -- $A`],
+    ["allow", `: \${PORT:=3000}; npm start -- --port $PORT`],
+    ["allow", `export PATH="$PATH:/opt/bin"; PATH+=:/x; npm test`],
   ],
   "a command held by a variable or a git setting is judged": [
     ["deny", `export GIT_EDITOR='git push --force'; git commit`],
@@ -278,6 +304,12 @@ const CASES = {
     ["allow", `git config --get core.editor`],
     ["deny", `git -c credential.helper='store; git push --force' fetch`],
     ["deny", `git config credential.helper 'cache; cat .env'`],
+    ["deny", `X='!git push --force'; git -c credential.helper="$X" fetch`],
+    ["ask", `git -c credential.helper="$NOPE" fetch`],
+    ["ask", `git -c credential.helper="store$(node gen.mjs)" fetch`],
+    ["ask", `git -c core.pager="less $(node gen.mjs)" log`],
+    ["allow", `git config --global credential.helper '!aws codecommit credential-helper $@'`],
+    ["allow", `git config submodule.a.update rebase`],
     ["allow", `git config credential.helper osxkeychain`],
     ["allow", `git config credential.helper 'cache --timeout=3600'`],
   ],
@@ -754,6 +786,8 @@ test("hostile input is answered in time", () => {
     formats: `printf '${"%s".repeat(5000)}' ${"a ".repeat(5000)}| sh`,
     doubling: `X=a; ${"X=$X$X; ".repeat(40)}echo $X | sh`,
   };
+  // the parser runs out of stack: asked, never an error
+  assert.equal(decide(`echo ${"${X:-".repeat(20000)}a${"}".repeat(20000)}; git push --force`).decision, "ask");
   for (const [name, cmd] of Object.entries(long)) {
     const t = Date.now();
     decide(cmd);

@@ -27,7 +27,7 @@ const ANY_MARK = /[\uE001-\uE00A]/;
 /**
  * Tokens: { t: "w", v, pat, quoted, dyn } | { t: "op", v } | { t: "redir", op, fd, body? }.
  * `tokens.subs` lists the command substitutions found (they run too). A word has the ones in it as
- * `subs`, and `edited` when it changes a value (${X/a/b}). A heredoc that expands has its text as a
+ * `subs`, `edited` when it changes a value (${X/a/b}), and `defaults` when it sets one (${X:=a}). A heredoc that expands has its text as a
  * word in `text`; with `heredoc`, `src` is such a text.
  */
 export function lex(src, { heredoc = false } = {}) {
@@ -91,12 +91,15 @@ export function lex(src, { heredoc = false } = {}) {
       const close = matchBrace(s, j + 2);
       const expr = s.slice(j + 2, close);
       const name = /^(?:[A-Za-z_][A-Za-z0-9_]*|\d+|[@*])/.exec(expr)?.[0];
-      const op = name ? /^(:?[-=?+])([\s\S]*)$/.exec(expr.slice(name.length)) : null;
+      const op = name ? /^(::=|:?[-=?+])([\s\S]*)$/.exec(expr.slice(name.length)) : null;
       w.v += s.slice(j, close + 1);
       if (name && (expr === name || op?.[1].endsWith("?"))) w.pat += VAR + name + VEND;
       else if (op) {
         // ${X:-word} / ${X=word}: the value or the word; ${X:+word}: the word or nothing
-        const word = lex(op[2]).filter((t) => t.t === "w").map((t) => t.pat).join(" ");
+        const words = lex(op[2]).filter((t) => t.t === "w");
+        const word = words.map((t) => t.pat).join(" ");
+        const defaults = [...words.flatMap((t) => t.defaults || []), ...(op[1].endsWith("=") ? [[name, word]] : [])];
+        if (defaults.length) (w.defaults ||= []).push(...defaults);
         w.pat += VAR + `${name}|${op[1].endsWith("+") ? "+" : "-"}${alternateId(word)}` + VEND;
       } else {
         w.pat += UNKNOWN;
@@ -488,9 +491,11 @@ const valueOf = (t) => ({ ...t, v: t.v.slice(t.v.indexOf("=") + 1), pat: t.pat.s
 /**
  * What a segment does, structurally: { kind: "cmd"|"assign"|"loop"|"none", assigns, cmd, words,
  * args, chdir (words), xargs, split (scripts from env -S), sets (variables env gives), loopVar, loopValues }.
+ * An assignment is [name, pattern, token, added (+=), reference (declare -n)].
  */
 export function analyze(seg) {
   const w = [...seg.words];
+  let reference = false;
   const out = { assigns: [], sets: [], chdir: [], reads: [], xargs: false, split: [], prefixes: [], alts: [] };
   while (w.length) {
     const head = w[0];
@@ -505,13 +510,14 @@ export function analyze(seg) {
     if (!head.quoted && v === "case") return { ...out, kind: "none" };
     if (ASSIGN.test(v)) {
       const name = /^[A-Za-z_][A-Za-z0-9_]*/.exec(v)[0];
-      out.assigns.push([name, head.pat.slice(head.pat.indexOf("=") + 1), valueOf(head)]);
+      const value = valueOf(head);
+      out.assigns.push([name, value.pat, value, ASSIGN.exec(v)[0].endsWith("+="), reference]);
       w.shift();
       continue;
     }
     if (DECLARE.has(v)) {
       w.shift();
-      while (w.length && w[0].v.startsWith("-")) w.shift();
+      while (w.length && w[0].v.startsWith("-")) reference = /^-\w*n/.test(w.shift().v) && v !== "export" || reference;
       continue;
     }
     const base = commandName(v);
@@ -676,6 +682,9 @@ function alternateId(word) {
   if (!alternateIds.has(word)) alternateIds.set(word, ALTERNATES.push(word) - 1);
   return alternateIds.get(word);
 }
+
+/** The word of ${X:-word}, from the number that stands for it in a pattern. */
+export const alternateWord = (id) => ALTERNATES[Number(id)];
 
 export function substitute(pat, env, { cwd, root, depth = 0 } = {}) {
   let alts = [""];

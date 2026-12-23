@@ -2,7 +2,8 @@
 // environment variable, an operand of a tool that runs it, or a string in inline code. This module
 // finds them; policy.mjs judges each one like a command typed on its own.
 
-const cut = (t, n) => ({ ...t, v: t.v.slice(n), pat: t.pat.slice(n) });
+/** A word without its first n characters. */
+export const cut = (t, n) => ({ ...t, v: t.v.slice(n), pat: t.pat.slice(n) });
 const before = (text, t) => ({ ...t, v: text + t.v, pat: text + t.pat });
 const spaced = (t) => /\s/.test(t.v);
 
@@ -56,15 +57,22 @@ export function settingsList(tok) {
   return [...tok.v.matchAll(/'([^'=]+)(?:'=')?=?([^']*)'/g)].map((m) => settingCommand(m[1], { v: m[2], pat: m[2], quoted: true, dyn: false }));
 }
 
-/** The command that git takes from a setting, if the setting holds one. */
+/**
+ * The command that git takes from a setting, if the setting may hold one. `as` turns each value the
+ * word can have into the line git runs; a value still unknown ($X) stays as it is.
+ */
 export function settingCommand(key, tok) {
   if (!GIT_SETTING.test(key)) return null;
-  if (tok.v.startsWith("!")) return cut(tok, 1);
-  if (/^alias\./i.test(key)) return before("git ", tok);
-  // git runs `git credential-<value>` in a shell, whatever follows the name of the helper
-  if (/\.helper$/i.test(key) && !tok.v.startsWith("/")) return before("git credential-", tok);
-  if (/\.update$/i.test(key) && !tok.dyn) return null; // a way to update: merge, rebase
-  return tok;
+  const line = /^alias\./i.test(key)
+    ? (v) => `git ${v}`
+    : /\.helper$/i.test(key)
+      ? (v) => (v.startsWith("/") ? v : `git credential-${v}`) // in a shell, whatever follows the name of the helper
+      : /\.update$/i.test(key)
+        ? () => "" // a way to update: merge, rebase
+        : (v) => v;
+  // git tells a helper what to do: get, store or erase
+  const positional = /\.helper$/i.test(key) ? ["git", "get"].map((v) => ({ v, pat: v })) : undefined;
+  return { ...tok, positional, as: (v) => (v.startsWith("!") ? v.slice(1) : /^[$`]/.test(v) ? v : line(v)) };
 }
 
 const pairOf = (t) => {
