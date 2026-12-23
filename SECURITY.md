@@ -22,7 +22,8 @@ reports within 5 business days and to agree on a disclosure date with you.
   human noticing; baseline growth that CI does not reject.
 - **Policy bypass:** a command line, search or tool call that reads or writes a protected path, or
   runs a denied command, while the policy allows it: through quoting, expansions, globs, `cd`,
-  global options, wrappers, inline code, search filters or agent-specific payload shapes.
+  global options, wrappers, inline code, text piped into a shell, variables and settings that hold a
+  command, search filters or agent-specific payload shapes.
 - **Supply chain:** anything that would make the engine fetch or execute remote code. It must never
   do either.
 
@@ -33,7 +34,7 @@ reports within 5 business days and to agree on a disclosure date with you.
   isolated environment. Reports that only restate this are out of scope.
 - The command policy judges what a command line would do, not what the programs it starts do
   afterwards. Out of scope: code in script files or project scripts the command runs (`bash x.sh`,
-  `npm run x`, `make`), paths an inline program builds from non-literal data (encoded, computed or
+  `npm run x`, `make`, also a file the same line writes first), paths an inline program builds from non-literal data (encoded, computed or
   fetched strings), files a program finds on its own (a tool that loads `.env` from its working
   directory), and commands run in containers or on other hosts. Protected files named on the line
   are in scope even for programs the policy does not model: those are asked. In scope: any spelling of a command line, path or option that makes the

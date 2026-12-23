@@ -94,6 +94,35 @@ projects is `engine/VERSION`; `scaffold --upgrade` reads this file to tell users
 - Fifth review, fixed: those extra readings could multiply (a chain of `nice -Xn` took seconds per
   link pair). Each simple command is now held to the nesting depth, and a command line to 1,000
   judged segments; beyond either it is asked.
+- **Commands that reach a program indirectly are judged.** `echo 'git push --force' | sh` was allowed:
+  the policy read `echo` and `sh`, not the text between them. These are now judged as the commands
+  they become:
+  - text piped or redirected into a shell or an interpreter (`echo`, `printf`, `cat <<EOF`, a file;
+    `|`, `<<<`, `<(…)`, `>(…)`, `exec <`), also through groups, loops and functions of the line;
+  - `trap`, `crontab -`, `at`, `parallel` and `xargs sh -c`;
+  - variables that hold a command: `GIT_EDITOR`, `PAGER`, `LESSOPEN`, `GIT_SSH_COMMAND`, `GIT_CONFIG_*`;
+  - git settings and options that run one: `-c core.pager=…`, `config core.editor …`, `rebase -x`,
+    `bisect run`, `submodule foreach`, `difftool -x`, `grep -O`, `--upload-pack`, `ext::` addresses;
+  - options of other programs: `tar --checkpoint-action`, `rsync -e`, `ssh -o ProxyCommand`,
+    `vim -c '!…'`, `npx -c`, `tmux`, `gh alias set`;
+  - process calls written out in inline code: `os.system("…")`, `spawn("git", ["push"])`, `` `…` ``;
+  - the arguments of a program the policy does not model (`rtk git push`, `strace sh -c …`).
+
+  What `echo`, `printf` and a heredoc write is worked out as bash, zsh and dash do, and checked against
+  them in the tests; where they differ, both readings are judged. Text that cannot be known
+  (`base64 -d | sh`, `echo "ls $(node gen.mjs)" | sh`) is asked. A git alias given
+  with `-c alias.x=…` is judged by what it runs, so one that skips hooks is now denied, not asked.
+- Nested expansions (`${X:-${X:-…}}`) were read twice per level: about 20 levels hung the policy, and
+  thousands made it fail, which the `mvp` tier lets through. Each level is now read once, and a command
+  nested too deeply to check is denied.
+- A variable is followed however it is set: `X+=…`, `X=(…)`, `printf -v X`, `${X:=…}`, `export "$K=…"`,
+  `env X=…` and `getopts`, besides `X=…` and `read`. `X=.e; X+=nv; cat $X` read `.env`. This also holds
+  for variables that contain a command (`GIT_EDITOR`). A value that only the run decides is asked: one
+  built in a loop or a function, a name held in another variable, `declare -n`, and the subcommand in
+  `git $X`.
+- Heredocs: a line that ends in a backslash takes the next one in, so a delimiter after it is text. The
+  policy ended the block there, and a command after the real end could be read as text and allowed.
+  Quotes inside `$(…)` in a heredoc hid the file too (`$(cat ".env")`).
 - Programs the policy does not model are asked when given a read- or write-denied file
   (`mytool .env`, `node x.js .env`, `docker run --env-file .env`).
 - `git diff`, `log`, `blame`, `grep`, `add`, `stash` and `hash-object` read the paths they are given

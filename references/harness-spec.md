@@ -248,7 +248,9 @@ the files each tool touches, the contents of directories handled recursively (`r
 given to programs whose effects are not modeled (asked). Paths are resolved against each
 directory the command may have moved to (`cd`, `pushd`, `env -C`, `git -C`). A path that is only
 known at run time (`$(…)`, unset variables, `xargs` input) is asked when it may reach a protected
-file. See `references/agent-adapters.md` §4 for the model and its limits.
+file. Text that reaches a shell or an interpreter (`echo '…' | sh`, `GIT_EDITOR='…'`, `git bisect run …`)
+is judged as the command it becomes, and asked when it cannot be known.
+See `references/agent-adapters.md` §4 for the model and its limits.
 
 Agents that cannot ask a human natively receive `ask` as `deny` with the instruction to ask the
 user (fail closed).

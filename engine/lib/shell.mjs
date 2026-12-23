@@ -17,8 +17,8 @@ export const RB = "\uE004";
 const BOPEN = "\uE006";
 const BCOMMA = "\uE007";
 const BCLOSE = "\uE008";
-const VAR = "\uE009";
-const VEND = "\uE00A";
+export const VAR = "\uE009";
+export const VEND = "\uE00A";
 const GLOB_MARK = /[\uE001-\uE004]/;
 const ANY_MARK = /[\uE001-\uE00A]/;
 
@@ -26,9 +26,13 @@ const ANY_MARK = /[\uE001-\uE00A]/;
 
 /**
  * Tokens: { t: "w", v, pat, quoted, dyn } | { t: "op", v } | { t: "redir", op, fd, body? }.
- * `tokens.subs` lists the command substitutions found (they run too).
+ * `tokens.subs` lists the command substitutions found (they run too). A word has the ones in it as
+ * `subs`, `edited` when it changes a value (${X/a/b}), `defaults` when it sets one (${X:=a}) and
+ * `array` when it is a list (X=(a b)). A heredoc that expands has its text as a
+ * word in `text`; with `heredoc`, `src` is such a text. With `operand`, `src` is the word of ${X:-word},
+ * where operators are plain text.
  */
-export function lex(src) {
+export function lex(src, { heredoc = false, operand = false } = {}) {
   const s = String(src);
   const tokens = [];
   const subs = [];
@@ -55,10 +59,11 @@ export function lex(src) {
     w.v += raw;
     w.pat += subPattern(inner);
     w.dyn = true;
+    (w.subs ||= []).push(inner);
     subs.push(inner);
   };
 
-  const readExpansion = (j) => {
+  const readExpansion = (j, quoted = false) => {
     word();
     if (s[j] === "`") {
       let k = j + 1;
@@ -88,16 +93,27 @@ export function lex(src) {
       const close = matchBrace(s, j + 2);
       const expr = s.slice(j + 2, close);
       const name = /^(?:[A-Za-z_][A-Za-z0-9_]*|\d+|[@*])/.exec(expr)?.[0];
-      const op = name ? /^(:?[-=?+])([\s\S]*)$/.exec(expr.slice(name.length)) : null;
+      const op = name ? /^(::=|:?[-=?+])([\s\S]*)$/.exec(expr.slice(name.length)) : null;
       w.v += s.slice(j, close + 1);
+      let inner = []; // each level is read once: reading it twice doubles the work at every level
       if (name && (expr === name || op?.[1].endsWith("?"))) w.pat += VAR + name + VEND;
       else if (op) {
         // ${X:-word} / ${X=word}: the value or the word; ${X:+word}: the word or nothing
-        const word = lex(op[2]).filter((t) => t.t === "w").map((t) => t.pat).join(" ");
+        // inside double quotes, single ones are plain text too: "${X:='a'}"
+        const words = quoted ? lex(unquoteDouble(op[2]), { heredoc: true }) : lex(op[2], { operand: true });
+        inner = words.subs;
+        const word = words.map((t) => t.pat).join(" ");
+        const defaults = [...words.flatMap((t) => t.defaults || []), ...(op[1].endsWith("=") ? [[name, word]] : [])];
+        if (defaults.length) (w.defaults ||= []).push(...defaults);
         w.pat += VAR + `${name}|${op[1].endsWith("+") ? "+" : "-"}${alternateId(word)}` + VEND;
-      } else w.pat += UNKNOWN;
+      } else {
+        w.pat += UNKNOWN;
+        if (!/^#\w+$/.test(expr)) w.edited = true;
+        inner = lex(expr.slice(name?.length || 0), { operand: true }).subs;
+      }
       w.dyn = true;
-      subs.push(...lex(expr.slice(name?.length || 0)).subs);
+      if (inner.length) (w.subs ||= []).push(...inner);
+      subs.push(...inner);
       return close + 1;
     }
     const name = /^[A-Za-z_][A-Za-z0-9_]*/.exec(s.slice(j + 1))?.[0];
@@ -126,11 +142,12 @@ export function lex(src) {
   const readDouble = (j) => {
     word();
     w.quoted = true;
-    while (j < s.length && s[j] !== '"') {
-      if (s[j] === "\\" && '$`"\\\n'.includes(s[j + 1] ?? "")) {
+    const special = heredoc ? "$`\\\n" : '$`"\\\n';
+    while (j < s.length && (heredoc || s[j] !== '"')) {
+      if (s[j] === "\\" && j + 1 < s.length && special.includes(s[j + 1])) {
         if (s[j + 1] !== "\n") lit(s[j + 1]);
         j += 2;
-      } else if (s[j] === "$" || s[j] === "`") j = readExpansion(j);
+      } else if (s[j] === "$" || s[j] === "`") j = readExpansion(j, true);
       else lit(s[j++]);
     }
     return j + 1;
@@ -151,22 +168,35 @@ export function lex(src) {
   const readHeredocs = (j) => {
     for (const h of pending.splice(0)) {
       let body = "";
+      let line = "";
       while (j < s.length) {
         let eol = s.indexOf("\n", j);
         if (eol === -1) eol = s.length;
-        const line = s.slice(j, eol);
+        let slashes = 0;
+        while (eol - slashes > j && s[eol - slashes - 1] === "\\") slashes++;
+        line += s.slice(j, eol);
         j = eol + 1;
+        // a line that ends in a backslash goes on in the next one: only the whole can be the delimiter
+        if (!h.quoted && j < s.length && slashes % 2) {
+          line = line.slice(0, -1);
+          continue;
+        }
         if ((h.tok.strip ? line.replace(/^\t+/, "") : line) === h.delim) break;
         body += line + "\n";
+        line = "";
       }
       h.tok.body = body;
       // an unquoted delimiter expands the body: substitutions in it run
-      if (!h.quoted) subs.push(...lex(`"${body.replace(/["\\]/g, "\\$&")}"`).subs);
+      if (!h.quoted) {
+        const text = lex(body, { heredoc: true });
+        h.tok.text = text[0];
+        subs.push(...text.subs);
+      }
     }
     return j;
   };
 
-  let i = 0;
+  let i = heredoc ? readDouble(0) : 0;
   while (i < s.length) {
     const ch = s[i];
     if (ch === "\n") {
@@ -180,7 +210,7 @@ export function lex(src) {
       i++;
       continue;
     }
-    if (ch === "#" && !w) {
+    if (ch === "#" && !w && !operand) {
       while (i < s.length && s[i] !== "\n") i++;
       continue;
     }
@@ -231,12 +261,25 @@ export function lex(src) {
       i = readExpansion(i);
       continue;
     }
+    if (ch === "(" && w && !w.quoted && /^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=$/.test(w.v)) {
+      // X=(a b): the words are the values of X, not a command
+      const [inner, next] = balanced(s, i + 1);
+      const items = lex(inner);
+      w.v += s.slice(i, next);
+      w.pat += UNKNOWN;
+      w.dyn = true;
+      w.array = items.filter((t) => t.t === "w");
+      subs.push(...items.subs);
+      i = next;
+      continue;
+    }
     if ((ch === "<" || ch === ">") && s[i + 1] === "(") {
       // process substitution <(cmd) / >(cmd): the word is a /dev/fd path; the command runs
       const [inner, next] = balanced(s, i + 2);
       word();
       w.v += s.slice(i, next);
       w.pat += "/dev/fd/63";
+      w.proc = { op: ch, script: inner };
       subs.push(inner);
       i = next;
       continue;
@@ -252,7 +295,7 @@ export function lex(src) {
       i = next;
       continue;
     }
-    if (";&|()<>".includes(ch)) {
+    if (";&|()<>".includes(ch) && !operand) {
       let fd = null;
       if ((ch === "<" || ch === ">") && w && !w.quoted && !w.dyn && /^\d+$/.test(w.v)) {
         fd = w.v;
@@ -314,6 +357,20 @@ function balanced(s, start) {
   return [s.slice(start), s.length];
 }
 
+/** Text without its double quotes, except those of a $(…) in it. */
+function unquoteDouble(s) {
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    if (s.startsWith("$(", i)) {
+      const next = balanced(s, i + 2)[1];
+      out += s.slice(i, next);
+      i = next - 1;
+    } else if (s[i] === "\\") out += s.slice(i, ++i + 1);
+    else if (s[i] !== '"') out += s[i];
+  }
+  return out;
+}
+
 function matchBrace(s, start) {
   let depth = 1;
   for (let j = start; j < s.length; j++) {
@@ -337,21 +394,63 @@ function subPattern(inner) {
 
 // ------------------------------------------------------------------ parser
 
-/** Simple commands in order. Segment: { words, redirs: [{op, fd, word?, body?}], pipedFrom }. */
+const CLOSES = { "}": ["{"], fi: ["if"], done: ["while", "until", "for", "select"], esac: ["case"] };
+const OPENS = new Set(Object.values(CLOSES).flat());
+const REPEATS = new Set(["while", "until", "for", "select", "{"]); // `{` may be the body of a function
+const BETWEEN = new Set(["!", "do", "then", "else", "elif", "time", "coproc"]);
+
+/**
+ * Simple commands in order. Segment: { words, redirs: [{op, fd, word?, body?}], pipedFrom, from }.
+ * `from` is what a pipe connects to its input: the segments that write to it, for the command itself or
+ * for the group it is in (`… | (cd x; sh)`), and undefined when there is no pipe. `outer` are the
+ * redirections of the groups around it (`{ sh; } <<< …`). `repeated`: in a loop or a function; `sure`: it
+ * runs, once, in this shell.
+ */
 export function parse(src) {
   const toks = lex(src);
   const segments = [];
-  let cur = { words: [], redirs: [], pipedFrom: false };
+  const groups = [];
+  let unit = []; // what a pipe right here would read: the last command, or the group that just ended
+  let cur = { words: [], redirs: [], pipedFrom: false, after: ";" };
+  const open = (kind) => groups.push({ kind, start: segments.length, from: cur.from });
+  const close = (kinds) => {
+    if (!kinds.includes(groups.at(-1)?.kind)) return null;
+    const all = segments.slice(groups.pop().start);
+    unit = all.filter((x) => !x.into);
+    return all;
+  };
+  const redirect = (all, redirs) => {
+    if (redirs.length) for (const x of all || []) (x.outer ||= []).push(...redirs);
+  };
   const flush = (op) => {
-    if (cur.words.length || cur.redirs.length) segments.push(cur);
-    cur = { words: [], redirs: [], pipedFrom: op === "|" || op === "|&" };
+    if (op === ";" && cur.pipedFrom && !cur.words.length && !cur.redirs.length) return; // `a |` goes on in the next line
+    if (cur.words.length || cur.redirs.length) {
+      const closing = [];
+      for (const t of cur.words) {
+        if (t.quoted || !(OPENS.has(t.v) || CLOSES[t.v] || BETWEEN.has(t.v))) break;
+        if (OPENS.has(t.v)) open(t.v);
+        else if (CLOSES[t.v]) closing.push(CLOSES[t.v]);
+      }
+      cur.repeated = groups.some((g) => REPEATS.has(g.kind));
+      cur.sure = !groups.length && !cur.pipedFrom && cur.after === ";" && [";", "&&", "||"].includes(op);
+      segments.push(cur);
+      if (cur.words.length) unit = [cur];
+      else redirect(cur.group, cur.redirs);
+      for (const kinds of closing) redirect(close(kinds), cur.redirs);
+    }
+    let group = null;
+    if (op === "(") open("(");
+    else if (op === ")") group = close(["("]);
+    const piped = op === "|" || op === "|&";
+    if (piped) for (const x of unit) x.into = true;
+    cur = { words: [], redirs: [], pipedFrom: piped, after: op, from: piped ? unit : groups.at(-1)?.from, group };
   };
   for (let i = 0; i < toks.length; i++) {
     const t = toks[i];
     if (t.t === "op") flush(t.v);
     else if (t.t === "redir") {
       const target = toks[i + 1]?.t === "w" ? toks[++i] : null;
-      cur.redirs.push({ op: t.op, fd: t.fd, word: target, body: t.body });
+      cur.redirs.push({ op: t.op, fd: t.fd, word: target, body: t.body, text: t.text });
     } else cur.words.push(t);
   }
   flush(";");
@@ -422,17 +521,22 @@ export function commandName(word) {
   return WIN ? base.toLowerCase().replace(/(?<=.)\.(?:exe|cmd|bat|com|ps1)$/, "") : base;
 }
 
+const valueOf = (t) => ({ ...t, v: t.v.slice(t.v.indexOf("=") + 1), pat: t.pat.slice(t.pat.indexOf("=") + 1) });
+
 /**
  * What a segment does, structurally: { kind: "cmd"|"assign"|"loop"|"none", assigns, cmd, words,
- * args, chdir (words), xargs, split (scripts from env -S), loopVar, loopValues }.
+ * args, chdir (words), xargs, split (scripts from env -S), sets (variables env gives), loopVar, loopValues }.
+ * An assignment is [name, pattern, token, added (+=)]. `named` are the words of a declaration whose
+ * variable is only known at run time (export "$X"), `reference` a declare -n.
  */
 export function analyze(seg) {
   const w = [...seg.words];
-  const out = { assigns: [], chdir: [], reads: [], xargs: false, split: [], prefixes: [], alts: [] };
+  let declares = false;
+  const out = { assigns: [], named: [], reference: false, sets: [], chdir: [], reads: [], xargs: false, split: [], prefixes: [], alts: [] };
   while (w.length) {
     const head = w[0];
     const v = head.v;
-    if (!head.quoted && KEYWORDS.has(v)) {
+    if (!head.quoted && !declares && KEYWORDS.has(v)) {
       w.shift();
       continue;
     }
@@ -442,13 +546,20 @@ export function analyze(seg) {
     if (!head.quoted && v === "case") return { ...out, kind: "none" };
     if (ASSIGN.test(v)) {
       const name = /^[A-Za-z_][A-Za-z0-9_]*/.exec(v)[0];
-      out.assigns.push([name, head.pat.slice(head.pat.indexOf("=") + 1)]);
+      const value = valueOf(head);
+      out.assigns.push([name, value.pat, value, ASSIGN.exec(v)[0].endsWith("+=")]);
+      w.shift();
+      continue;
+    }
+    if (declares) {
+      if (head.dyn) out.named.push(head);
       w.shift();
       continue;
     }
     if (DECLARE.has(v)) {
       w.shift();
-      while (w.length && w[0].v.startsWith("-")) w.shift();
+      declares = true;
+      if (/^(?:declare|typeset|local)$/.test(v)) out.reference = w.some((t) => /^-\w*n/.test(t.v));
       continue;
     }
     const base = commandName(v);
@@ -489,7 +600,7 @@ export function analyze(seg) {
         if (p.xargs && (name === "-i" || name === "--replace")) out.xargsRepl = val?.v || "{}";
       }
       if (w[0]?.v === "--") w.shift();
-      if (p.assigns) while (w.length && ASSIGN.test(w[0].v)) w.shift();
+      if (p.assigns) while (w.length && ASSIGN.test(w[0].v)) out.sets.push([w[0].v.split(/\+?=/, 1)[0], valueOf(w.shift())]);
       for (let k = 0; k < (p.positional || 0); k++) w.shift();
       if (p.xargs) out.xargs = true;
       continue;
@@ -559,6 +670,8 @@ const GLOBAL_OPTS = {
   psql: { anywhere: true, value: ["-h", "--host", "-p", "--port", "-U", "--username", "-d", "--dbname", "-v", "--set", "--variable", "-P", "--pset", "-o", "--output", "-L", "--log-file"] },
 };
 
+export const hasSubcommands = (cmd) => cmd !== "psql" && cmd in GLOBAL_OPTS;
+
 /** argv (strings) without the tool's global options, so rules see `git push`, `kubectl delete`. */
 export function stripGlobalOptions(cmd, args) {
   const spec = GLOBAL_OPTS[cmd];
@@ -613,6 +726,9 @@ function alternateId(word) {
   if (!alternateIds.has(word)) alternateIds.set(word, ALTERNATES.push(word) - 1);
   return alternateIds.get(word);
 }
+
+/** The word of ${X:-word}, from the number that stands for it in a pattern. */
+export const alternateWord = (id) => ALTERNATES[Number(id)];
 
 export function substitute(pat, env, { cwd, root, depth = 0 } = {}) {
   let alts = [""];
